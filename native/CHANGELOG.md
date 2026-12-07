@@ -1,5 +1,11 @@
 # @realreel/photo-attest
 
+## 0.10.0
+
+### Minor Changes
+
+- [`c5cb1f2`](https://github.com/wholeearthlabs/realreel-c2pa/commit/c5cb1f2c8997371febf22087f60e300b71e29ce7) Thanks [@boojamya](https://github.com/boojamya)! - `signC2PACapture`'s `capturerUuid` is now optional. When a caller leaves it out, both signers write the `org.realreel.capture` assertion without a `capturerUuid` field and the rest of the assertion is unchanged, so an app can let its users choose whether their account id goes into a capture. An empty string or a non-string value is still rejected with `INVALID_CAPTURE_CONTEXT`.
+
 ## 0.9.2
 
 ### Patch Changes
