@@ -23,7 +23,9 @@ See [What's inside](./README.md#whats-inside) for what each workspace is, and
 ## Pull requests
 
 - Keep PRs focused and describe the change **and its security rationale**.
-- Add or update tests; keep the existing suites green.
+- Keep the existing suites green. Add a test when the change needs one (a
+  security invariant, a bug that could come back, non-obvious logic), not for
+  trivial wiring.
 - Note any change that affects the trust model, the wire format, or a public
   interface.
 - If your change affects a **workspace package** (`@realreel/c2pa-trust-core`,

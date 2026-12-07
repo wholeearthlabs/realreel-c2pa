@@ -10,8 +10,10 @@ It is **security-sensitive cryptographic code** — treat every change according
 1. **Behavior-preserving by default.** Do not change cryptographic, protocol, or
    trust-model behavior unless that is explicitly the task. Prefer the smallest
    change that works.
-2. **Keep every suite green.** Run the tests (see _Commands_) and add or update
-   tests alongside any change.
+2. **Keep every suite green.** Run the tests (see _Commands_) and update any
+   test a change breaks. Add a new test only when the change needs one: a
+   security invariant, a bug that could come back, or logic the code doesn't
+   make obvious. Trivial wiring doesn't need one.
 3. **Never weaken a security invariant to make a test pass.** If an invariant is
    in your way, stop and surface it — don't route around it.
 4. **No secrets, ever.** The CA signing key is **not** in this repo (it lives in
