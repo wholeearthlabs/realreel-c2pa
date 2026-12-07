@@ -179,8 +179,14 @@ class PhotoAttestModule : Module() {
         ?: throw CodedException("INVALID_CAPTURE_CONTEXT", "missing 'mediaPath'", null)
       val certChainPEM = options["certChainPEM"] as? String
         ?: throw CodedException("INVALID_CAPTURE_CONTEXT", "missing 'certChainPEM'", null)
-      val capturerUuid = options["capturerUuid"] as? String
-        ?: throw CodedException("INVALID_CAPTURE_CONTEXT", "missing 'capturerUuid'", null)
+      // Optional: null or absent means the user chose to leave their id out of
+      // the capture assertion. Any other non-string is a caller bug and must
+      // not pass as an opt-out.
+      val capturerUuid = when (val raw = options["capturerUuid"]) {
+        null -> null
+        is String -> raw
+        else -> throw CodedException("INVALID_CAPTURE_CONTEXT", "'capturerUuid' must be a string", null)
+      }
       @Suppress("UNCHECKED_CAST")
       val gps = options["gps"] as? Map<String, Any?>
       val captureTimestampMs = (options["captureTimestampMs"] as? Number)?.toDouble()
@@ -354,15 +360,16 @@ class PhotoAttestModule : Module() {
     alias: String,
     mediaPath: String,
     certChainPEM: String,
-    capturerUuid: String,
+    capturerUuid: String?,
     gps: Map<String, Any?>?,
     captureTimestampMs: Double?,
     tsaUrl: String?,
   ): Map<String, String> {
-    if (capturerUuid.isEmpty()) {
+    // null is an opt-out; an empty string is a caller bug, not an opt-out.
+    if (capturerUuid != null && capturerUuid.isEmpty()) {
       throw CodedException(
         "INVALID_CAPTURE_CONTEXT",
-        "capturerUuid must be non-empty",
+        "capturerUuid must be non-empty when provided",
         null,
       )
     }
@@ -1071,7 +1078,7 @@ class PhotoAttestModule : Module() {
     sourceFile: File,
     mime: String,
     isVideo: Boolean,
-    capturerUuid: String,
+    capturerUuid: String?,
     alias: String,
     context: android.content.Context,
     gps: Map<String, Any?>?,
@@ -1109,7 +1116,7 @@ class PhotoAttestModule : Module() {
     }
 
     val realreelCapture = JSONObject().apply {
-      put("capturerUuid", capturerUuid)
+      if (capturerUuid != null) put("capturerUuid", capturerUuid)
       put("deviceManufacturer", Build.MANUFACTURER)
       // Build.MODEL is the marketing model (e.g. "Pixel 7"); Build.DEVICE is
       // the codename (e.g. "panther"). We use MODEL since that's the user-

@@ -180,11 +180,15 @@ export interface SignC2PACaptureOptions {
    * enforced at upload time. The cryptographic claim of the assertion is
    * "this device signed this content"; the UUID is informational alongside.
    *
-   * Native rejects with INVALID_CAPTURE_CONTEXT if empty. Verifiers walk
-   * the parent chain to find this on Stage-2 manifests (per C2PA §15.11);
-   * Stage-2 itself does not re-emit capture context.
+   * Optional: the user can choose to leave it out. When omitted, native
+   * writes `org.realreel.capture` without a `capturerUuid` field, and every
+   * other capture field is unchanged. An empty string or a non-string value
+   * is still rejected with INVALID_CAPTURE_CONTEXT, so a caller bug can't
+   * masquerade as an opt-out.
+   * Verifiers walk the parent chain to find this on Stage-2 manifests (per
+   * C2PA §15.11); Stage-2 itself does not re-emit capture context.
    */
-  capturerUuid: string;
+  capturerUuid?: string;
   /**
    * Optional GPS coords from the JS layer (typically `Location.LocationObjectCoords`).
    *
@@ -699,7 +703,7 @@ interface NativeModule {
     alias: string;
     mediaPath: string;
     certChainPEM: string;
-    capturerUuid: string;
+    capturerUuid: string | null;
     gps: SignC2PACaptureOptions['gps'] | null;
     captureTimestampMs: number | null;
     tsaUrl: string | null;
@@ -898,7 +902,8 @@ export const PhotoAttest = {
    *    app version, trust level) + capturerUuid. This is
    *    the cross-platform single source of truth for "what device captured
    *    this" — Android MP4s often lack Make/Model in the file itself. The
-   *    capturerUuid is `options.capturerUuid` (the signed-in user's id);
+   *    capturerUuid is `options.capturerUuid` (the signed-in user's id),
+   *    left out when the caller omits it;
    *    Stage 2 does NOT re-emit this assertion, so the parent ingredient
    *    is the authoritative source for capturer attribution post-upload.
    *
@@ -929,7 +934,7 @@ export const PhotoAttest = {
       alias,
       mediaPath: normalizeMediaPath(mediaPath),
       certChainPEM: options.certChainPEM,
-      capturerUuid: options.capturerUuid,
+      capturerUuid: options.capturerUuid ?? null,
       gps: options.gps ?? null,
       captureTimestampMs: options.captureTimestampMs ?? null,
       tsaUrl: options.tsaUrl ?? null,

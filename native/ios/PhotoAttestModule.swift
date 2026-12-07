@@ -105,8 +105,15 @@ public class PhotoAttestModule: Module {
         guard let certChainPEM = options["certChainPEM"] as? String else {
           throw PhotoAttestError(code: "INVALID_CAPTURE_CONTEXT", message: "missing 'certChainPEM'")
         }
-        guard let capturerUuid = options["capturerUuid"] as? String else {
-          throw PhotoAttestError(code: "INVALID_CAPTURE_CONTEXT", message: "missing 'capturerUuid'")
+        // Optional: null or absent means the user chose to leave their id out
+        // of the capture assertion. Any other non-string is a caller bug and
+        // must not pass as an opt-out.
+        var capturerUuid: String? = nil
+        if let raw = options["capturerUuid"], !(raw is NSNull) {
+          guard let value = raw as? String else {
+            throw PhotoAttestError(code: "INVALID_CAPTURE_CONTEXT", message: "'capturerUuid' must be a string")
+          }
+          capturerUuid = value
         }
         let gps = options["gps"] as? [String: Any]
         let captureTimestampMs = (options["captureTimestampMs"] as? NSNumber)?.doubleValue
@@ -801,15 +808,16 @@ public class PhotoAttestModule: Module {
     alias: String,
     mediaPath: String,
     certChainPEM: String,
-    capturerUuid: String,
+    capturerUuid: String?,
     gps: [String: Any]?,
     captureTimestampMs: Double?,
     tsaUrl: String?
   ) throws -> [String: String] {
-    if capturerUuid.isEmpty {
+    // nil is an opt-out; an empty string is a caller bug, not an opt-out.
+    if let capturerUuid = capturerUuid, capturerUuid.isEmpty {
       throw PhotoAttestError(
         code: "INVALID_CAPTURE_CONTEXT",
-        message: "capturerUuid must be non-empty"
+        message: "capturerUuid must be non-empty when provided"
       )
     }
 
@@ -1630,7 +1638,7 @@ public class PhotoAttestModule: Module {
     sourceURL: URL,
     mime: String,
     isVideo: Bool,
-    capturerUuid: String,
+    capturerUuid: String?,
     gps: [String: Any]?,
     title: String,
     captureTimestampMs: Double?
@@ -1672,14 +1680,16 @@ public class PhotoAttestModule: Module {
         String(cString: $0)
       }
     }
-    let realreelCapture: [String: Any] = [
-      "capturerUuid": capturerUuid,
+    var realreelCapture: [String: Any] = [
       "deviceManufacturer": "Apple",
       "deviceModel": hardwareModel.isEmpty ? device.model : hardwareModel,
       "osVersion": "\(device.systemName) \(device.systemVersion)",
       "appVersion": appVersion,
       "deviceTrustLevel": "secure-enclave",
     ]
+    if let capturerUuid = capturerUuid {
+      realreelCapture["capturerUuid"] = capturerUuid
+    }
     assertions.append([
       "label": "org.realreel.capture",
       "data": realreelCapture,
