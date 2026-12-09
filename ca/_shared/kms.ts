@@ -246,8 +246,8 @@ async function getAccessToken(creds: KmsCredentials): Promise<string> {
 //
 // The caller hashes the TBS before calling; `hash` names which digest it
 // computed and MUST match the KMS key algorithm (sha384 for the
-// `ec-sign-p384-sha384` claim ICA, sha256 for ocsp-leaf's
-// `ec-sign-p256-sha256` responder key) — KMS rejects a mismatched digest field.
+// `ec-sign-p384-sha384` claim ICA and for ocsp-leaf's P-384 responder key
+// version) — KMS rejects a mismatched digest field.
 export async function kmsSignDigest(
   digest: Uint8Array,
   creds: KmsCredentials,

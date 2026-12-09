@@ -184,4 +184,5 @@ openssl ocsp -issuer ../verifier/trust-sources/realreel/realreel-claim-signing-c
   responder reflects it within the cache window — nothing to do here.
 - **Responder cert re-issue** (annual — the weekly trust-anchor audit WARNs 60
   days out): mint via `ca/tools/build-ca-certs.ts ocsp-leaf`, commit the PEM,
-  and redeploy (the PEM is baked into the image).
+  and redeploy (the PEM is baked into the image). A new key version also needs
+  `GCP_KMS_KEY_RESOURCE` updated; startup fails if the two disagree.

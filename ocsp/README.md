@@ -14,7 +14,7 @@ whose status essentially never changes — so nothing signs at request time.
    runs [`build-ocsp-responses.ts`](./build-ocsp-responses.ts): it builds `good`
    responses for the ICA's CertID (SHA-1 and SHA-256 — every hash a client may
    use), signs them via **Cloud KMS** with the `realreel-ocsp-root` key
-   (ecdsa-with-SHA256), self-verifies, cross-verifies with openssl, and publishes
+   (P-384, ecdsa-with-SHA384), self-verifies, cross-verifies with openssl, and publishes
    the DER to **Workers KV** (`response:sha1` / `response:sha256`).
 2. **The Worker** ([`router.ts`](./router.ts)) parses each request (GET
    base64-in-path per RFC 6960 A.1, or POST `application/ocsp-request`) and
@@ -190,7 +190,7 @@ openssl ocsp -issuer "$CERTS/realreel-c2pa-root.pem" \
   -url http://ocsp.realreel.xyz -resp_text -no_nonce \
   -CAfile "$CERTS/realreel-c2pa-root.pem"
 # → Response verify OK ; realreel-claim-signing-ca.pem: good
-#   signed by CN=RealReel OCSP Responder 1 (P-256, root-delegated)
+#   signed by CN=RealReel OCSP Responder 1 (P-384, root-delegated)
 
 # The bot-exemption proof: an empty User-Agent must still get DER, not a challenge.
 curl -s -A '' "http://ocsp.realreel.xyz/$(openssl ocsp \
@@ -209,8 +209,8 @@ logic, so the YAML stays thin `deno run` steps.
 - **Responder cert re-issue (annual):** replace
   `verifier/trust-sources/realreel/realreel-ocsp-responder-1.pem` with the newly
   ceremony-issued cert; the next refresh embeds and verifies against it. If the
-  ceremony minted a new **key version**, also set `KEY_VERSION` (env) in the
-  refresh workflow. Nothing in the Worker changes.
+  ceremony minted a new **key version**, also bump `KEY_VERSION_DEFAULT` in
+  `build-ocsp-responses.ts`. Nothing in the Worker changes.
 - **ICA compromise (revoke ≤ 72 h, CP §3.6):** dispatch *Refresh OCSP responses*
   with `status=revoked`, a `revocation_time`, and optionally
   `revocation_reason=1` (keyCompromise). The status is **sticky**: once the live

@@ -14,8 +14,11 @@ export const OID_SHA1 = "1.3.14.3.2.26";
 export const OID_SHA256 = "2.16.840.1.101.3.4.2.1";
 export const OID_SHA384 = "2.16.840.1.101.3.4.2.2";
 export const OID_SHA512 = "2.16.840.1.101.3.4.2.3";
-export const OID_ECDSA_WITH_SHA256 = "1.2.840.10045.4.3.2";
+export const OID_ECDSA_WITH_SHA384 = "1.2.840.10045.4.3.3";
 export const OID_OCSP_BASIC = "1.3.6.1.5.5.7.48.1.1";
+
+const OID_EC_PUBLIC_KEY = "1.2.840.10045.2.1";
+const OID_CURVE_P384 = "1.3.132.0.34";
 
 // KV keys the refresh tool writes and the Worker reads, one pre-signed
 // response per CertID hash algorithm a client may use. SHA-1 is what nearly
@@ -87,6 +90,22 @@ export function blockBytes(node: unknown): Uint8Array {
 
 export function subjectPublicKeyBits(cert: pkijs.Certificate): Uint8Array {
   return blockBytes(cert.subjectPublicKeyInfo.subjectPublicKey);
+}
+
+export function assertP384Responder(cert: pkijs.Certificate): void {
+  const { algorithm } = cert.subjectPublicKeyInfo;
+  const params = algorithm.algorithmParams;
+  const curveOid = params instanceof asn1js.ObjectIdentifier
+    ? params.valueBlock.toString()
+    : "(no curve)";
+  if (
+    algorithm.algorithmId !== OID_EC_PUBLIC_KEY || curveOid !== OID_CURVE_P384
+  ) {
+    const got = curveOid === "1.2.840.10045.3.1.7"
+      ? "P-256"
+      : `${algorithm.algorithmId} ${curveOid}`;
+    throw new Error(`responder cert key must be EC P-384, got ${got}`);
+  }
 }
 
 export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {

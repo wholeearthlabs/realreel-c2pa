@@ -332,7 +332,7 @@ Deno.test("ica profile: chains to root, EKU trio, C2PA policy OID, AIA with OCSP
 Deno.test("ocsp profile: chains to root, EKU exactly OCSPSigning, nocheck present, CA:FALSE, KU digitalSignature, 366d", async () => {
   const ca = await makeTestCa();
   const ocspKeys = await crypto.subtle.generateKey(
-    { name: "ECDSA", namedCurve: "P-256" },
+    { name: "ECDSA", namedCurve: "P-384" },
     true,
     ["sign", "verify"],
   );
@@ -392,7 +392,7 @@ Deno.test("ocsp-leaf profile: ICA-signed, chains root→ICA→responder, AKI is 
   const ica = await makeTestIca(ca);
 
   const responderKeys = await crypto.subtle.generateKey(
-    { name: "ECDSA", namedCurve: "P-256" },
+    { name: "ECDSA", namedCurve: "P-384" },
     true,
     ["sign", "verify"],
   );
@@ -726,4 +726,34 @@ Deno.test("selfVerify: rejects a TBS mismatch and a subject-SPKI mismatch", asyn
     spkiThrew,
     "selfVerify must reject a cert whose key differs from the KMS-fetched SPKI",
   );
+});
+
+Deno.test("buildCaCert refuses a P-256 subject key for every profile (responders included)", async () => {
+  const ca = await makeTestCa();
+  const p256Keys = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const spki = await ca.spkiOf(p256Keys);
+  for (const name of ["ica", "ocsp", "ocsp-leaf"] as const) {
+    let message = "";
+    try {
+      await buildCaCert({
+        profile: PROFILES[name],
+        subjectSpkiDer: spki,
+        issuerCert: ca.rootCert,
+        serialNumber: crypto.getRandomValues(new Uint8Array(20)),
+        now: new Date("2026-12-09T12:00:00Z"),
+      });
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    assert(
+      message.includes("P-256") && message.includes("must be P-384"),
+      `'${name}' must refuse a P-256 subject key (got: ${
+        message || "no error"
+      })`,
+    );
+  }
 });

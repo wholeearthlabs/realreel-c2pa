@@ -19,13 +19,15 @@
 
 import * as pkijs from "pkijs";
 import * as asn1js from "asn1js";
+import { verifyP384Signature } from "../ocsp/ecdsa.ts";
 import {
+  assertP384Responder,
   certIdToPkijs,
   issuerMatches,
   leafIssuerTargets,
   OCSP_MALFORMED_REQUEST,
   OCSP_UNAUTHORIZED,
-  OID_ECDSA_WITH_SHA256,
+  OID_ECDSA_WITH_SHA384,
   OID_OCSP_BASIC,
   parseCert,
   parseOcspRequestCertIds,
@@ -105,6 +107,7 @@ export async function buildLeafOcspResponseDer(
   opts: BuildLeafResponseOpts,
 ): Promise<Uint8Array> {
   const responder = parseCert(opts.responderPem);
+  assertP384Responder(responder);
 
   const now = new Date(opts.now.getTime());
   now.setMilliseconds(0); // whole seconds: keeps GeneralizedTime fraction-free
@@ -146,7 +149,7 @@ export async function buildLeafOcspResponseDer(
   const basic = new pkijs.BasicOCSPResponse({
     tbsResponseData: responseData,
     signatureAlgorithm: new pkijs.AlgorithmIdentifier({
-      algorithmId: OID_ECDSA_WITH_SHA256,
+      algorithmId: OID_ECDSA_WITH_SHA384,
     }),
     signature: new asn1js.BitString({ valueHex: toArrayBuffer(signature) }),
     certs: [responder],
@@ -162,6 +165,38 @@ export async function buildLeafOcspResponseDer(
     }),
   });
   return new Uint8Array(response.toSchema().toBER(false));
+}
+
+/** Throws unless `signTbs` signs with the key the responder cert certifies. */
+export async function assertSignerMatchesResponder(
+  signTbs: SignTbs,
+  responderPem: string,
+): Promise<void> {
+  const responder = parseCert(responderPem);
+  assertP384Responder(responder);
+  const probe = new TextEncoder().encode("realreel ocsp-leaf key check");
+  let signature: Uint8Array;
+  try {
+    signature = await signTbs(probe);
+  } catch (e) {
+    throw new Error(
+      "responder key check: the sha384 probe signature failed. Is " +
+        "GCP_KMS_KEY_RESOURCE the P-384 key version this responder cert " +
+        `certifies? (${(e as Error).message})`,
+    );
+  }
+  if (
+    !(await verifyP384Signature(
+      signature,
+      probe,
+      subjectPublicKeyBits(responder),
+    ))
+  ) {
+    throw new Error(
+      "responder key check: the KMS key is not the key in the responder " +
+        "cert. GCP_KMS_KEY_RESOURCE and the baked-in PEM disagree.",
+    );
+  }
 }
 
 /** Optional per-CertID cache of SIGNED responses. A cached response is
