@@ -100,9 +100,6 @@ jobs:
           STATUS: ${{ steps.status.outputs.status }}
           REVOCATION_TIME: ${{ steps.status.outputs.time }}
           REVOCATION_REASON: ${{ steps.status.outputs.reason }}
-          # The realreel-ocsp-root version realreel-ocsp-responder-1.pem
-          # certifies (2 = P-384). Change it in the same commit as the PEM.
-          KEY_VERSION: "2"
         run: |
           deno run --allow-read --allow-write --allow-env --allow-run=gcloud \
             build-ocsp-responses.ts --out-dir out --status "$STATUS" \

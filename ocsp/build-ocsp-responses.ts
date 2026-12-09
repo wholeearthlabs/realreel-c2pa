@@ -15,9 +15,10 @@
 //   --status revoked --revocation-time <ISO-8601> [--revocation-reason N]
 // and publish the same files to KV.
 //
-// Keyring/location/key default to the ceremony values (realreel-ca-v2 / us /
-// realreel-ocsp-root, version 1); override with env RING / LOC / KEY /
-// KEY_VERSION / PROJECT after a responder key rotation. Signing shells out to
+// Keyring/location/key default to realreel-ca-v2 / us / realreel-ocsp-root,
+// version 2 (the P-384 version realreel-ocsp-responder-1.pem certifies; bump
+// KEY_VERSION_DEFAULT in the same commit as a PEM re-issued onto a new
+// version). Override with env RING / LOC / KEY / KEY_VERSION / PROJECT. Signing shells out to
 // `gcloud kms asymmetric-sign` — the caller needs roles/cloudkms.signer on the
 // responder key, a P-384 key version (EC_SIGN_P384_SHA384) matching the
 // responder certificate. Every built response is verified before it is written: the
@@ -294,11 +295,15 @@ export async function verifyOcspResponseDer(
 
 // --- gcloud KMS plumbing (CLI only; tests inject their own signer) --------
 
+// The one place the responder key version lives: the workflow and manual runs
+// (including an emergency `--status revoked`) both use it.
+const KEY_VERSION_DEFAULT = "2";
+
 async function kmsSignTbs(tbs: Uint8Array): Promise<Uint8Array> {
   const ring = Deno.env.get("RING") ?? "realreel-ca-v2";
   const loc = Deno.env.get("LOC") ?? "us";
   const key = Deno.env.get("KEY") ?? "realreel-ocsp-root";
-  const version = Deno.env.get("KEY_VERSION") ?? "1";
+  const version = Deno.env.get("KEY_VERSION") ?? KEY_VERSION_DEFAULT;
   const project = Deno.env.get("PROJECT");
 
   const inFile = await Deno.makeTempFile({ suffix: ".der" });

@@ -216,5 +216,9 @@ openssl ocsp -issuer ../verifier/trust-sources/realreel/realreel-claim-signing-c
   Check with the `openssl ocsp … -VAfile` commands under [Local dev](#local-dev)
   pointed at `http://ocsp.realreel.xyz`, then
   disable version 1 (`gcloud kms keys versions disable 1 --key=realreel-ocsp-ica …`).
+  Once it's disabled, revisions from before 0.4.0 are **not rollback targets**:
+  they still name version 1 and have no startup key check, so they'd pass their
+  probes and answer every leaf request with `internalError`. Roll back to a
+  0.4.x revision, or re-enable version 1 first.
   The old P-256 cert stays valid, and unrevocable, until 2027-07-28; see the
   note in [`../ocsp/`](../ocsp/README.md#rotation-and-revocation).

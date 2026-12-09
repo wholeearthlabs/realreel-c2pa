@@ -248,7 +248,18 @@ const validityMs = validityHours * 3_600_000;
 
 const signTbs = makeSignTbs();
 // Before serving: the KMS key must be the one the baked-in cert certifies.
-await assertSignerMatchesResponder(signTbs, responderPem);
+// Retried so a passing KMS or metadata-server blip at cold start doesn't kill
+// the instance; a real mismatch fails all three tries (a few seconds).
+for (let attempt = 1;; attempt++) {
+  try {
+    await assertSignerMatchesResponder(signTbs, responderPem);
+    break;
+  } catch (e) {
+    if (attempt === 3) throw e;
+    console.error(`[ocsp-leaf] startup key check, try ${attempt}:`, e);
+    await new Promise((r) => setTimeout(r, attempt * 1000));
+  }
+}
 
 const deps: ResponderDeps = {
   issuerTargets,
