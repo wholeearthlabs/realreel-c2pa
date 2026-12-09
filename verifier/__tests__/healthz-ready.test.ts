@@ -33,6 +33,7 @@ const config: Config = {
   trustSourcesPath: "(unused)",
   sharedSecret: "test-secret",
   databaseUrl: "(unused)",
+  databaseCaCert: undefined,
   assetStorageHostRegex: /^https:\/\//,
   assetStorageHostAllowlist: new Set(["abc.supabase.co"]),
   maxAssetBytes: 50 * 1024 * 1024,

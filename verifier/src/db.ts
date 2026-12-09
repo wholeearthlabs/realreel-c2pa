@@ -75,7 +75,7 @@ let sqlClient: postgres.Sql | null = null;
  * keeps config the single source of truth for DATABASE_URL (db.ts
  * doesn't peek at process.env directly).
  */
-export function initDb(databaseUrl: string): void {
+export function initDb(databaseUrl: string, databaseCaCert: string | undefined): void {
   if (sqlClient !== null) {
     throw new Error("initDb called twice — verifier expects single init");
   }
@@ -87,13 +87,17 @@ export function initDb(databaseUrl: string): void {
     max: 10,
     idle_timeout: 30,
     connect_timeout: 10,
+    // verify-full: postgres.js passes this to tls.connect with servername =
+    // host, so the chain must end at `ca` and the certificate must match the
+    // host. Set in code: it wins over ?sslmode=, and the URL can't carry a CA.
+    ...(databaseCaCert ? { ssl: { ca: databaseCaCert } } : {}),
   });
 }
 
 function getSql(): postgres.Sql {
   if (sqlClient === null) {
     throw new Error(
-      "Postgres client not initialized — call initDb(config.databaseUrl) at startup",
+      "Postgres client not initialized — call initDb(config.databaseUrl, config.databaseCaCert) at startup",
     );
   }
   return sqlClient;

@@ -30,6 +30,7 @@ const TOUCHED_ENV_VARS = [
   "ATTESTATION_REQUIRED",
   "MAX_ASSET_MIB",
   "NETWORK_REVOCATION",
+  "DATABASE_CA_CERT",
 ] as const;
 
 let savedEnv: Record<string, string | undefined>;
@@ -476,5 +477,47 @@ describe("loadConfig — NETWORK_REVOCATION", () => {
     expect(loadConfig().networkRevocation).toBe(true);
     process.env.NETWORK_REVOCATION = "false";
     expect(loadConfig().networkRevocation).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------
+// DATABASE_CA_CERT: verified TLS to any database off this machine
+// ---------------------------------------------------------------
+
+describe("loadConfig — DATABASE_CA_CERT", () => {
+  const REMOTE_URL =
+    "postgresql://verifier_readonly.ref:pw@aws-0-us-east-2.pooler.supabase.com:6543/postgres";
+  const PEM = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----";
+
+  it("a database on this machine needs no CA (local dev stays plain)", () => {
+    withMinimumValidEnv();
+    expect(loadConfig().databaseCaCert).toBeUndefined();
+  });
+
+  it("a remote database without a CA refuses to start, in any NODE_ENV", () => {
+    withMinimumValidEnv();
+    process.env.DATABASE_URL = REMOTE_URL;
+    expect(() => loadConfig()).toThrow(/DATABASE_CA_CERT/);
+  });
+
+  it("judges loopback by the hosts postgres.js dials, not new URL()", () => {
+    withMinimumValidEnv();
+    // new URL() sees 127.0.0.1; postgres.js dials db.example.com too.
+    process.env.DATABASE_URL = "postgres://u:p@127.0.0.1#,db.example.com:6543/postgres";
+    expect(() => loadConfig()).toThrow(/DATABASE_CA_CERT/);
+  });
+
+  it("accepts a PEM written on one line with \\n escapes", () => {
+    withMinimumValidEnv();
+    process.env.DATABASE_URL = REMOTE_URL;
+    process.env.DATABASE_CA_CERT = PEM.replace(/\n/g, "\\n");
+    expect(loadConfig().databaseCaCert).toBe(PEM);
+  });
+
+  it("rejects a value that isn't a PEM certificate", () => {
+    withMinimumValidEnv();
+    process.env.DATABASE_URL = REMOTE_URL;
+    process.env.DATABASE_CA_CERT = "prod-ca-2021.crt";
+    expect(() => loadConfig()).toThrow(/Invalid DATABASE_CA_CERT/);
   });
 });

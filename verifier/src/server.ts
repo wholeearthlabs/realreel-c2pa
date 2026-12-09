@@ -126,6 +126,13 @@ export function buildServer(opts: {
     );
   }
 
+  fastify.log.info(
+    { category: "database", tls: config.databaseCaCert ? "verify-full" : "off" },
+    config.databaseCaCert
+      ? "database TLS verify-full"
+      : "database TLS off: DATABASE_URL points at this machine",
+  );
+
   registerRoutes(fastify, config, trustConfig);
   return fastify;
 }
@@ -176,11 +183,12 @@ function registerRoutes(
   // No Sentry capture here. Cloud Run polls this every few seconds;
   // any real outage would drown Sentry in duplicates. Surface failures
   // via Cloud Run's own probe-failure metric.
-  fastify.get("/healthz/ready", async (_req, reply) => {
+  fastify.get("/healthz/ready", async (req, reply) => {
     try {
       await pingDb();
       return reply.status(200).send({ ok: true, db: "ok" });
     } catch (e) {
+      req.log.warn({ err: e }, "readiness: database check failed");
       const detail = e instanceof Error ? e.message : String(e);
       return reply.status(503).send({ ok: false, db: "unreachable", detail });
     }
@@ -427,7 +435,7 @@ const NODE_ENV = process.env.NODE_ENV;
 if (NODE_ENV === "production" || (NODE_ENV === undefined && !process.env.VITEST)) {
   const config = loadConfig();
   initObservability(config);
-  initDb(config.databaseUrl);
+  initDb(config.databaseUrl, config.databaseCaCert);
   const trustConfig = await loadTrustConfig(config.trustSourcesPath, config);
   const fastify = buildServer({ config, trustConfig });
   await fastify.listen({ port: config.port, host: "0.0.0.0" });

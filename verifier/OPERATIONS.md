@@ -28,7 +28,7 @@ The new revision stays deployed but receives 0% traffic. Once the issue is under
 
 | Symptom | Likely cause | Rollback fixes it? | Action |
 |---|---|---|---|
-| `/healthz/ready` returning 503 immediately after deploy | `DATABASE_URL` typo, `verifier_readonly` password rotated mid-deploy, or `lookup_signing_key_revocation` schema drift | Yes (env state is per-revision) | Roll back revision; fix env on next deploy |
+| `/healthz/ready` returning 503 immediately after deploy | `DATABASE_URL` typo, `verifier_readonly` password rotated mid-deploy, `DATABASE_CA_CERT` wrong or stale (certificate error in the readiness log), or `lookup_signing_key_revocation` schema drift | Yes (env state is per-revision) | Roll back revision; fix env on next deploy. For `DATABASE_CA_CERT`, fix the secret and deploy forward instead: rolling back past the first image that reads it brings back plain-text database traffic. |
 | `VERIFIER_UNAVAILABLE` spike with `category:play-integrity` tag | Runtime SA no longer belongs to / can authenticate against the linked project (e.g. SA swapped for one in a different project), or `PLAY_INTEGRITY_*` env mistyped | Sometimes (rollback restores env + SA) | Roll back revision FIRST to stop the spike; then check the runtime SA's project + Play Console link + env values for the next attempt |
 | `UNTRUSTED_ISSUER` for previously-accepted manifests | Image-baked trust anchor changed (someone rotated `verifier/trust-sources/<id>/root.pem` mid-deploy and bundled it into the new revision) | Yes (PEMs travel with the image) | Roll back revision — anchors revert with the image |
 | Schema drift between verifier expectations and `media` table / `c2pa_manifest` column | Migration applied AFTER verifier read its types at build time | **No** (image-baked types vs DB-current state can't coexist) | Don't roll back — fix-forward by deploying a verifier matched to current DB state |
@@ -176,6 +176,7 @@ isn't trusted until then.
 
 - **`VERIFIER_SHARED_SECRET`**: update Cloud Run env + Supabase Edge secret to the same new value; rolling restart.
 - **`verifier_readonly` password**: `ALTER USER` in Supabase, update `DATABASE_URL` on Cloud Run, restart.
+- **Database CA (`DATABASE_CA_CERT`)**: Supabase announces CA changes in its changelog. Add a `verifier-database-ca` version holding the old and new PEM concatenated (either is accepted), then deploy the verifier and `ocsp-leaf`: env secrets resolve when an instance starts, so running instances keep the old value until replaced. After Supabase switches, repeat with the new PEM alone.
 - **`CRON_SECRET`** (orphan sweeper): update both Vault entries + the sweep-orphan-storage function secret to the same new value.
 - **Play Integrity SA**: if rotating the Cloud Run runtime SA (e.g., switching from the default Compute SA to a custom one), make sure the new SA **belongs to the project linked in Play Console** (`PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER`) — there is no IAM role to move. Confirm with a real Android upload AFTER traffic shifts.
 

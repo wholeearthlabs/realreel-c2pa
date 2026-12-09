@@ -28,6 +28,7 @@ const config: Config = {
   trustSourcesPath: "(unused)",
   sharedSecret: "test-secret",
   databaseUrl: "(unused)",
+  databaseCaCert: undefined,
   // Permissive regex + a single-host allowlist: a valid-but-off-allowlist URL
   // proves a request that PASSES body validation falls through to the SSRF
   // layer (distinct errorCode), so we can assert a valid level is accepted.

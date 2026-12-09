@@ -99,7 +99,8 @@ gh attestation verify oci://ghcr.io/wholeearthlabs/realreel-ocsp-leaf:<semver> \
 ```
 
 The **first** deploy can't use `make deploy-ocsp-leaf`: an image-only deploy
-would create the service without `DATABASE_URL` / `GCP_KMS_KEY_RESOURCE`, and
+would create the service without `DATABASE_URL` / `DATABASE_CA_CERT` /
+`GCP_KMS_KEY_RESOURCE`, and
 `main.ts` refuses to start without them. Copy the attested image by digest
 yourself, then deploy it with the configuration later image-only deploys
 preserve:
@@ -116,7 +117,7 @@ gcloud run deploy realreel-ocsp-leaf \
   --region <region> --project <ca-project> \
   --service-account <ocsp-leaf-sa> \
   --set-env-vars GCP_KMS_KEY_RESOURCE=<leaf-ocsp-signing-key-version-resource> \
-  --set-secrets DATABASE_URL=<readonly-url-secret>:latest,LEAF_RELAY_SECRET=<relay-secret>:latest \
+  --set-secrets DATABASE_URL=<readonly-url-secret>:latest,DATABASE_CA_CERT=<database-ca-secret>:latest,LEAF_RELAY_SECRET=<relay-secret>:latest \
   --startup-probe=httpGet.path=/healthz/ready,httpGet.port=8080,failureThreshold=6,periodSeconds=5,timeoutSeconds=4 \
   --no-invoker-iam-check
 ```
@@ -131,7 +132,15 @@ The service account needs:
 - `roles/cloudkms.signer` on the leaf-OCSP signing key **only**.
 - A read-only `DATABASE_URL` whose Postgres role has EXECUTE on
   `lookup_signing_key_revocation` (the role the verifier uses).
-- `roles/secretmanager.secretAccessor` on both secrets above.
+- `DATABASE_CA_CERT`: the database server's CA (the verifier's
+  `verifier-database-ca`). The ledger connection runs TLS verify-full, and a
+  remote database without it fails startup. A secret in another project is
+  named `projects/<project-number>/secrets/<name>`.
+- `roles/secretmanager.secretAccessor` on all three secrets above.
+
+Releases before 0.3.0 ignore `DATABASE_CA_CERT`. Before deploying 0.3.0 or
+later, add it to the running service with
+`gcloud run services update realreel-ocsp-leaf --update-secrets DATABASE_CA_CERT=<database-ca-secret>:latest`.
 
 **Rotating the relay secret** has no zero-downtime path, so order it to fail
 safe: add the new Secret Manager version, deploy the Worker's new secret first,
