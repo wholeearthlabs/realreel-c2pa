@@ -15,6 +15,7 @@ Registry).
 | `NODE_ENV` | Image ENV | `production` |
 | `VERIFIER_SHARED_SECRET` | `openssl rand -base64 48`; must match Supabase Edge function secret of same name | `<48-byte b64>` |
 | `DATABASE_URL` | Supabase → Connect → **Shared Pooler** (Supavisor), Transaction mode, port 6543, `verifier_readonly` role. Username is **tenant-qualified** (`<role>.<project-ref>`). **Cloud Run egress is IPv4-only — see the warning below.** | `postgresql://verifier_readonly.<project-ref>:<pw>@aws-0-<region>.pooler.supabase.com:6543/postgres` |
+| `DATABASE_CA_CERT` | PEM of the database server's CA (Supabase: Database Settings → SSL Configuration → `prod-ca-2021.crt`). The connection then runs TLS verify-full, overriding any `?sslmode=` on `DATABASE_URL`. **Required unless `DATABASE_URL` points at this machine.** Set it on the service before deploying the first image that reads it ([how](#adding-database_ca_cert-to-a-running-service)), or the startup probe fails. | `-----BEGIN CERTIFICATE-----…` |
 | `ASSET_STORAGE_HOST_REGEX` | URL shape match; first SSRF layer (asset storage, typically Supabase Storage) | `^https://<project-ref>\.supabase\.co/storage/v1/object/sign/` |
 | `ASSET_STORAGE_HOST_ALLOWLIST` | Authoritative host allowlist; comma-separated, lowercase | `<project-ref>.supabase.co` |
 | `MAX_ASSET_MIB` | Optional (default `50`). Max asset (MiB) fetched + buffered for `/verify`; checked against content-length before the body is read. **Set to match the app `media` bucket `file_size_limit`** (app repo `supabase/config.toml`, 75MiB) — a smaller value rejects legit uploads in the gap band as oversize. No cross-repo drift check; bump both together. >512 / non-positive → startup error. | `75` |
@@ -194,8 +195,9 @@ Once these are in hand, you're ready for the **Deploy** flow below.
    printf %s "$DATABASE_URL"           | gcloud secrets create verifier-database-url  --data-file=- --project=<verifier-project>
    printf %s "$VERIFIER_SHARED_SECRET" | gcloud secrets create verifier-shared-secret --data-file=- --project=<verifier-project>
    printf %s "$SENTRY_DSN"             | gcloud secrets create verifier-sentry-dsn     --data-file=- --project=<verifier-project>
+   gcloud secrets create verifier-database-ca --data-file=prod-ca-2021.crt --project=<verifier-project>
    # Let the runtime SA read them.
-   for s in verifier-database-url verifier-shared-secret verifier-sentry-dsn; do
+   for s in verifier-database-url verifier-shared-secret verifier-sentry-dsn verifier-database-ca; do
      gcloud secrets add-iam-policy-binding "$s" \
        --member="serviceAccount:realreel-verifier@<verifier-project>.iam.gserviceaccount.com" \
        --role="roles/secretmanager.secretAccessor" --project=<verifier-project>
@@ -205,14 +207,29 @@ Once these are in hand, you're ready for the **Deploy** flow below.
      --image=<region>-docker.pkg.dev/<project>/verifier/realreel-verifier:<tag> \
      --region=<region> --project=<verifier-project> \
      --service-account=realreel-verifier@<verifier-project>.iam.gserviceaccount.com \
-     --set-secrets="DATABASE_URL=verifier-database-url:latest,VERIFIER_SHARED_SECRET=verifier-shared-secret:latest,SENTRY_DSN=verifier-sentry-dsn:latest" \
+     --set-secrets="DATABASE_URL=verifier-database-url:latest,DATABASE_CA_CERT=verifier-database-ca:latest,VERIFIER_SHARED_SECRET=verifier-shared-secret:latest,SENTRY_DSN=verifier-sentry-dsn:latest" \
      --set-env-vars="^@^ATTESTATION_REQUIRED=true@NETWORK_REVOCATION=true@PLAY_INTEGRITY_PACKAGE_NAME=com.realreel.app@PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER=<numeric>@ASSET_STORAGE_HOST_ALLOWLIST=<project-ref>.supabase.co@ASSET_STORAGE_HOST_REGEX=^https://<project-ref>\.supabase\.co/storage/v1/object/sign/@MAX_ASSET_MIB=75" \
      --startup-probe=httpGet.path=/healthz/ready,httpGet.port=8080,failureThreshold=6,periodSeconds=5,timeoutSeconds=4
    ```
 
    (The `^@^` prefix sets `@` as the `--set-env-vars` delimiter so the regex value can contain literal commas if you extend it; with the values above a plain comma-delimited list works too.)
 
-   The startup probe gives the container **6 × 5 s = 30 s** to report ready before Cloud Run tears the revision down (`failureThreshold=6`, `periodSeconds=5`), with `timeoutSeconds=4` bounding each probe request. The image runs **node 24 / OpenSSL 3.5**, so confirm the readiness probe goes green on first deploy — the Postgres TLS cert must be ≥2048-bit RSA / ≥224-bit ECC (managed Postgres meets this). If the probe never goes green, the first suspect is `DATABASE_URL`: re-check the IPv4 Shared-Pooler warning under the env-vars table.
+   The startup probe gives the container **6 × 5 s = 30 s** to report ready before Cloud Run tears the revision down (`failureThreshold=6`, `periodSeconds=5`), with `timeoutSeconds=4` bounding each probe request. The image runs **node 24 / OpenSSL 3.5**, so confirm the readiness probe goes green on first deploy — the Postgres TLS cert must be ≥2048-bit RSA / ≥224-bit ECC (managed Postgres meets this). If the probe never goes green, the first suspect is `DATABASE_URL`: re-check the IPv4 Shared-Pooler warning under the env-vars table. The second is `DATABASE_CA_CERT`: the readiness log shows the certificate error (e.g. `SELF_SIGNED_CERT_IN_CHAIN`, `ERR_TLS_CERT_ALTNAME_INVALID`).
+
+   #### Adding `DATABASE_CA_CERT` to a running service
+
+   Before deploying the first image that reads it, add it to the running service (the old image ignores it):
+
+   ```bash
+   gcloud secrets create verifier-database-ca --data-file=prod-ca-2021.crt --project=<verifier-project>
+   gcloud secrets add-iam-policy-binding verifier-database-ca \
+     --member="serviceAccount:realreel-verifier@<verifier-project>.iam.gserviceaccount.com" \
+     --role="roles/secretmanager.secretAccessor" --project=<verifier-project>
+   gcloud run services update realreel-verifier --region=<region> --project=<verifier-project> \
+     --update-secrets=DATABASE_CA_CERT=verifier-database-ca:latest
+   ```
+
+   The new image logs `database TLS verify-full` at startup.
 
 5. **Wire the Edge function side.** In Supabase Edge secrets:
    - `VERIFIER_URL` = Cloud Run service URL

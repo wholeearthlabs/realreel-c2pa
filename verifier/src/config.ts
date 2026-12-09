@@ -2,6 +2,7 @@
 // fails fast on misconfiguration rather than crashing on the first
 // request.
 
+import postgres from "postgres";
 
 function requireEnv(name: string): string {
   const v = process.env[name];
@@ -68,6 +69,11 @@ export interface Config {
   /** Postgres connection string for verifier_readonly. Targets PgBouncer
    * (port 6543) in production for transaction-mode pooling. */
   databaseUrl: string;
+
+  /** PEM of the CA that signs the database server's certificate. Set, the
+   * connection runs TLS verify-full. Undefined only for a database on this
+   * machine; a remote one without it fails startup. */
+  databaseCaCert: string | undefined;
 
   /** RegExp the signedUrl must match before we fetch it. First layer
    * of SSRF defense — even with bearer auth, we never fetch URLs that
@@ -150,12 +156,14 @@ export function loadConfig(): Config {
 
   const playIntegrity = loadPlayIntegrityConfig();
   const attestationRequired = parseAttestationRequired(playIntegrity, isProduction);
+  const databaseUrl = requireEnv("DATABASE_URL");
 
   return {
     port,
     trustSourcesPath: process.env.TRUST_SOURCES_PATH ?? "./trust-sources.yaml",
     sharedSecret: requireEnv("VERIFIER_SHARED_SECRET"),
-    databaseUrl: requireEnv("DATABASE_URL"),
+    databaseUrl,
+    databaseCaCert: parseDatabaseCaCert(databaseUrl),
     assetStorageHostRegex: compileHostRegex(
       requireEnv("ASSET_STORAGE_HOST_REGEX"),
     ),
@@ -169,6 +177,38 @@ export function loadConfig(): Config {
     attestationRequired,
     networkRevocation: parseNetworkRevocation(isProduction),
   };
+}
+
+// The revocation lookup decides whether a key is trusted, so its database link
+// must be encrypted and authenticated. Fail closed: a remote database needs
+// DATABASE_CA_CERT; only one on this machine (local dev) may go without.
+function parseDatabaseCaCert(databaseUrl: string): string | undefined {
+  // Env files often hold a PEM on one line with literal "\n" escapes.
+  const pem = process.env.DATABASE_CA_CERT?.replace(/\\n/g, "\n").trim();
+  if (pem) {
+    if (!pem.includes("-----BEGIN CERTIFICATE-----")) {
+      throw new Error(
+        "Invalid DATABASE_CA_CERT: expected a PEM certificate (-----BEGIN CERTIFICATE-----)",
+      );
+    }
+    return pem;
+  }
+  if (isLoopbackDatabase(databaseUrl)) return undefined;
+  throw new Error(
+    "Missing required env var: DATABASE_CA_CERT: refusing to connect to a " +
+      "remote database without verified TLS (Supabase: prod-ca-2021.crt)",
+  );
+}
+
+// Ask postgres.js which hosts it will dial: its URL parsing differs from
+// new URL(). Building the client opens no connection.
+function isLoopbackDatabase(databaseUrl: string): boolean {
+  try {
+    const hosts = postgres(databaseUrl).options.host;
+    return hosts.every((h) => h === "localhost" || h === "127.0.0.1");
+  } catch {
+    return false;
+  }
 }
 
 function parseNetworkRevocation(isProduction: boolean): boolean {

@@ -10,6 +10,8 @@
 //
 // Env:
 //   DATABASE_URL                 required — verifier_readonly connection
+//   DATABASE_CA_CERT             required unless DATABASE_URL is on this machine —
+//                                the database server's CA (PEM); see db-tls.ts
 //   GCP_KMS_KEY_RESOURCE         required — projects/…/cryptoKeys/realreel-ocsp-ica/cryptoKeyVersions/1
 //   LEAF_RELAY_SECRET            required — shared secret the ocsp Worker sends
 //                                (see relay-auth.ts); health probes are exempt
@@ -21,6 +23,7 @@
 
 import { kmsSignDigest, loadKmsCredentials } from "../ca/_shared/kms.ts";
 import type { KmsCredentials } from "../ca/_shared/kms.ts";
+import { databaseCaCert } from "./db-tls.ts";
 import { relayAuthorized } from "./relay-auth.ts";
 import {
   leafIssuerTargets,
@@ -48,6 +51,10 @@ function requiredEnv(name: string): string {
 }
 
 const databaseUrl = requiredEnv("DATABASE_URL");
+const databaseCa = databaseCaCert(
+  databaseUrl,
+  Deno.env.get("DATABASE_CA_CERT"),
+);
 const kmsKeyResource = requiredEnv("GCP_KMS_KEY_RESOURCE");
 const relaySecret = requiredEnv("LEAF_RELAY_SECRET");
 // relayAuthorized() trims the expected value, so a whitespace-only secret would
@@ -107,6 +114,8 @@ const sql = postgres(databaseUrl, {
   max: 4,
   idle_timeout: 30,
   connect_timeout: 10,
+  // verify-full (same as verifier/src/db.ts); unset only for loopback.
+  ...(databaseCa ? { ssl: { ca: databaseCa } } : {}),
 });
 
 async function lookupStatus(serialDecimal: string): Promise<LeafStatus> {
