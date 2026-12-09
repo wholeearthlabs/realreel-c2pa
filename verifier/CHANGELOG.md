@@ -1,5 +1,15 @@
 # @realreel/verifier
 
+## 0.15.0
+
+### Minor Changes
+
+- [#137](https://github.com/wholeearthlabs/realreel-c2pa/pull/137) [`cf4fc27`](https://github.com/wholeearthlabs/realreel-c2pa/commit/cf4fc270727ef27b22c1dfb042c66d1b335877ff) Thanks [@boojamya](https://github.com/boojamya)! - Verified TLS to the database. The Postgres client set no `ssl` option, so postgres.js connected without TLS and the revocation lookup crossed the network in plain text. The new `DATABASE_CA_CERT` setting takes the database server's CA (Supabase: `prod-ca-2021.crt`), and the connection runs TLS verify-full. A remote database without it fails startup; one on this machine needs nothing. **Set `DATABASE_CA_CERT` on the service before deploying this image** (see `DEPLOY.md`), or the startup probe fails. The readiness probe now logs its database error. `ocsp-leaf` 0.3.0 applies the same rule.
+
+### Patch Changes
+
+- [#135](https://github.com/wholeearthlabs/realreel-c2pa/pull/135) [`725db87`](https://github.com/wholeearthlabs/realreel-c2pa/commit/725db87c307c442be8bd8aaa3d188dcff5012875) Thanks [@dependabot](https://github.com/apps/dependabot)! - `fastify` 5.12.7 → 5.12.8, `google-auth-library` 11.3.1 → 11.3.4, `cbor-x` 1.6.7 → 1.6.9.
+
 ## 0.14.1
 
 ### Patch Changes
