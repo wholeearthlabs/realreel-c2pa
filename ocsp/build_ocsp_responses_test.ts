@@ -282,7 +282,6 @@ Deno.test("responses declare ecdsa-with-SHA384 and verify against the embedded P
     basic.signatureAlgorithm.algorithmId === OID_ECDSA_WITH_SHA384,
     `signatureAlgorithm (${basic.signatureAlgorithm.algorithmId})`,
   );
-  // No signerKeyBits override: the key comes from the embedded cert.
   await verifyOcspResponseDer(der, {
     rootPem,
     icaPem,
@@ -304,8 +303,6 @@ Deno.test("a P-256 responder cert is refused at build and at self-verify", async
       }),
     "P-256 responder built",
   );
-  // A response whose embedded cert is P-256 fails self-verify even when its
-  // signature is good: swap the P-256 cert into an otherwise valid response.
   const der = await buildOcspResponseDer({ ...base, hashOid: OID_SHA1 });
   const response = pkijs.OCSPResponse.fromBER(toArrayBuffer(der));
   const basic = pkijs.BasicOCSPResponse.fromBER(
@@ -350,10 +347,6 @@ Deno.test("a signature by a different P-384 key fails self-verify", async () => 
   );
 });
 
-// Merge gate for the P-384 cutover, and a standing guard after it: the code
-// only signs with P-384, so the PEMs it embeds (the refresh job reads one, the
-// ocsp-leaf image bakes in the other) must certify P-384 keys. Red until the
-// re-issued responder certs are committed.
 Deno.test("committed responder certs are P-384", async () => {
   for (
     const name of [

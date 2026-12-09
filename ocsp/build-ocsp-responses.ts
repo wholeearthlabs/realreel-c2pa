@@ -16,12 +16,10 @@
 // and publish the same files to KV.
 //
 // Keyring/location/key default to realreel-ca-v2 / us / realreel-ocsp-root,
-// version 2 (the P-384 version realreel-ocsp-responder-1.pem certifies; bump
-// KEY_VERSION_DEFAULT in the same commit as a PEM re-issued onto a new
-// version). Override with env RING / LOC / KEY / KEY_VERSION / PROJECT. Signing shells out to
+// version KEY_VERSION_DEFAULT; override with env RING / LOC / KEY /
+// KEY_VERSION / PROJECT. Signing shells out to
 // `gcloud kms asymmetric-sign` — the caller needs roles/cloudkms.signer on the
-// responder key, a P-384 key version (EC_SIGN_P384_SHA384) matching the
-// responder certificate. Every built response is verified before it is written: the
+// responder key. Every built response is verified before it is written: the
 // signature must check out against the responder certificate's public key and
 // the embedded cert must byte-match the trust-source PEM, so a wrong-key or
 // wrong-cert configuration fails here instead of at validators.
@@ -295,8 +293,6 @@ export async function verifyOcspResponseDer(
 
 // --- gcloud KMS plumbing (CLI only; tests inject their own signer) --------
 
-// The one place the responder key version lives: the workflow and manual runs
-// (including an emergency `--status revoked`) both use it.
 const KEY_VERSION_DEFAULT = "2";
 
 async function kmsSignTbs(tbs: Uint8Array): Promise<Uint8Array> {

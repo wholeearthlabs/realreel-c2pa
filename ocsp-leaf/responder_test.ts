@@ -47,8 +47,6 @@ const ICA_PEM = await Deno.readTextFile(
     import.meta.url,
   ),
 );
-// Production signs in KMS with the key the responder cert certifies; the test
-// responder holds both halves, so signatures check against the embedded cert.
 const testResponder = await makeTestResponder("RealReel Leaf OCSP Responder 1");
 const RESPONDER_PEM = testResponder.pem;
 const testKeyBits = testResponder.keyBits;
@@ -408,7 +406,6 @@ Deno.test("buildLeafOcspResponseDer — a P-256 responder cert is refused", asyn
 
 Deno.test("assertSignerMatchesResponder — passes when the signer holds the cert's key", async () => {
   await assertSignerMatchesResponder(testSignTbs, RESPONDER_PEM);
-  // KMS doesn't normalize S; a high-S probe is still the right key.
   await assertSignerMatchesResponder(testResponder.signTbsHighS, RESPONDER_PEM);
 });
 
@@ -427,8 +424,6 @@ Deno.test("assertSignerMatchesResponder — a different P-384 key fails the boot
 });
 
 Deno.test("assertSignerMatchesResponder — a KMS refusal names the likely cause", async () => {
-  // What KMS does when GCP_KMS_KEY_RESOURCE still points at the P-256
-  // version: it rejects the sha384 digest field.
   const refuse = () =>
     Promise.reject(new Error("KMS asymmetricSign returned 400"));
   let message = "";

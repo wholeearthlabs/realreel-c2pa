@@ -184,41 +184,5 @@ openssl ocsp -issuer ../verifier/trust-sources/realreel/realreel-claim-signing-c
   responder reflects it within the cache window — nothing to do here.
 - **Responder cert re-issue** (annual — the weekly trust-anchor audit WARNs 60
   days out): mint via `ca/tools/build-ca-certs.ts ocsp-leaf`, commit the PEM,
-  and redeploy (the PEM is baked into the image). The key must be P-384. If the
-  cert certifies a new KMS key version, `GCP_KMS_KEY_RESOURCE` must name it:
-  at startup the service signs one probe and checks it against the baked-in
-  cert, so a mismatch fails the new revision and traffic stays on the old one.
-- **P-384 cutover (one time, December 2026):** the responder key started on
-  P-256. Same shape as [`../ocsp/`](../ocsp/README.md#rotation-and-revocation),
-  on the `realreel-ocsp-ica` key and off camera (the ICA signs, not the root):
-
-  ```bash
-  gcloud kms keys update realreel-ocsp-ica --default-algorithm=ec-sign-p384-sha384 \
-    --keyring=realreel-ca-v2 --location=us --project=<ca-project>
-  gcloud kms keys versions create --key=realreel-ocsp-ica \
-    --keyring=realreel-ca-v2 --location=us --project=<ca-project>
-  # describe version 2 → EC_SIGN_P384_SHA384  HSM  ENABLED
-  deno run -A ca/tools/build-ca-certs.ts ocsp-leaf --ica <ica.pem> \
-    --subject-key-version 2 --out out/realreel-leaf-ocsp-responder-1.pem
-  ```
-
-  Commit the PEM, then release `ocsp-leaf-v0.4.0` and deploy it with
-  `make deploy-ocsp-leaf`. That revision **fails its startup key check** (the
-  service still names version 1) and traffic stays on the current revision.
-  Then point the service at version 2, which makes a revision from the new
-  image:
-
-  ```bash
-  gcloud run services update realreel-ocsp-leaf --region <region> --project <ca-project> \
-    --update-env-vars GCP_KMS_KEY_RESOURCE=projects/<ca-project>/locations/us/keyRings/realreel-ca-v2/cryptoKeys/realreel-ocsp-ica/cryptoKeyVersions/2
-  ```
-
-  Check with the `openssl ocsp … -VAfile` commands under [Local dev](#local-dev)
-  pointed at `http://ocsp.realreel.xyz`, then
-  disable version 1 (`gcloud kms keys versions disable 1 --key=realreel-ocsp-ica …`).
-  Once it's disabled, revisions from before 0.4.0 are **not rollback targets**:
-  they still name version 1 and have no startup key check, so they'd pass their
-  probes and answer every leaf request with `internalError`. Roll back to a
-  0.4.x revision, or re-enable version 1 first.
-  The old P-256 cert stays valid, and unrevocable, until 2027-07-28; see the
-  note in [`../ocsp/`](../ocsp/README.md#rotation-and-revocation).
+  and redeploy (the PEM is baked into the image). A new key version also needs
+  `GCP_KMS_KEY_RESOURCE` updated; startup fails if the two disagree.

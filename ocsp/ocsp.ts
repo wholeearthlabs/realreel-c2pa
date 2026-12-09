@@ -14,9 +14,6 @@ export const OID_SHA1 = "1.3.14.3.2.26";
 export const OID_SHA256 = "2.16.840.1.101.3.4.2.1";
 export const OID_SHA384 = "2.16.840.1.101.3.4.2.2";
 export const OID_SHA512 = "2.16.840.1.101.3.4.2.3";
-// Both responders sign ecdsa-with-SHA384 with a P-384 key (CP-conformant
-// and NSA CNSA's smallest approved curve). The responder certs are the other
-// half of that contract: assertP384Responder refuses any other key.
 export const OID_ECDSA_WITH_SHA384 = "1.2.840.10045.4.3.3";
 export const OID_OCSP_BASIC = "1.3.6.1.5.5.7.48.1.1";
 

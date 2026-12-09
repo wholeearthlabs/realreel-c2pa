@@ -12,9 +12,7 @@
 //   DATABASE_URL                 required — verifier_readonly connection
 //   DATABASE_CA_CERT             required unless DATABASE_URL is on this machine —
 //                                the database server's CA (PEM); see db-tls.ts
-//   GCP_KMS_KEY_RESOURCE         required — projects/…/cryptoKeys/realreel-ocsp-ica/cryptoKeyVersions/2,
-//                                the P-384 version realreel-leaf-ocsp-responder-1.pem
-//                                certifies (checked at startup: a mismatch fails the boot)
+//   GCP_KMS_KEY_RESOURCE         required — projects/…/cryptoKeys/realreel-ocsp-ica/cryptoKeyVersions/2
 //   LEAF_RELAY_SECRET            required — shared secret the ocsp Worker sends
 //                                (see relay-auth.ts); health probes are exempt
 //   GCP_KMS_SA_JSON              optional — local/off-GCP auth (else metadata server)
@@ -133,8 +131,6 @@ async function lookupStatus(serialDecimal: string): Promise<LeafStatus> {
 }
 
 // --- KMS signing -----------------------------------------------------------
-// The responder key is P-384 (EC_SIGN_P384_SHA384): KMS takes a SHA-384
-// digest and rejects any other digest field.
 
 async function sha384(data: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(
@@ -247,9 +243,7 @@ function makeLruCache(maxEntries: number, ttlMs: number): ResponseCache {
 const validityMs = validityHours * 3_600_000;
 
 const signTbs = makeSignTbs();
-// Before serving: the KMS key must be the one the baked-in cert certifies.
-// Retried so a passing KMS or metadata-server blip at cold start doesn't kill
-// the instance; a real mismatch fails all three tries (a few seconds).
+// Retried so a transient KMS error at cold start doesn't kill the instance.
 for (let attempt = 1;; attempt++) {
   try {
     await assertSignerMatchesResponder(signTbs, responderPem);

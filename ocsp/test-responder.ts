@@ -1,7 +1,4 @@
-// Test-only: a throwaway responder (key + self-signed cert) so tests sign with
-// the key the embedded cert actually certifies, the way production does. The
-// real responder keys live in Cloud KMS. P-256 exists only to prove it is
-// refused.
+// Test-only throwaway responder: a key plus a self-signed cert for it.
 
 import * as pkijs from "pkijs";
 import * as asn1js from "asn1js";
@@ -14,11 +11,8 @@ const OID_ECDSA_WITH_SHA384 = "1.2.840.10045.4.3.3";
 
 export interface TestResponder {
   pem: string;
-  /** Raw uncompressed public point, as in the cert's subjectPublicKey. */
   keyBits: Uint8Array;
-  /** DER ecdsa-with-SHA384 over `tbs` with this responder's key. */
   signTbs: (tbs: Uint8Array) => Promise<Uint8Array>;
-  /** Same, forced high-S (KMS doesn't normalize S). */
   signTbsHighS: (tbs: Uint8Array) => Promise<Uint8Array>;
 }
 

@@ -13,10 +13,8 @@
 //   deno run -A ca/tools/build-ca-certs.ts ocsp-leaf --ica out/realreel-claim-signing-ca.pem --out out/realreel-leaf-ocsp-responder-1.pem
 //
 // Add --dry-run to build and display the certificate WITHOUT signing (for
-// pre-ceremony review). Add --subject-key-version N when the subject key has
-// a new KMS key version (a responder re-issue onto a new key; default 1). The
-// signing key is always version 1 of the root or ICA key. Every subject key
-// must be P-384. Project/keyring/location default to
+// pre-ceremony review). --subject-key-version N picks the subject key's KMS
+// version (default 1). Project/keyring/location default to
 // realreel-certificate-authority / realreel-ca-v2 / the `us` multi-region;
 // override with env PROJ / RING / LOC.
 //
@@ -428,9 +426,6 @@ export async function buildCaCert(
   const entry = Object.entries(PROFILES).find(([, v]) => v.cn === p.cn);
   if (entry) lintProfile(entry[0], p);
 
-  // Every key in the hierarchy is P-384, responders included. The two OCSP
-  // responders started on P-256; this refuses to certify a P-256 key again
-  // (NSA's December 2026 advisory leaves P-384 as the smallest approved curve).
   const curve = curveNameFromSpkiDer(inputs.subjectSpkiDer);
   if (curve !== "P-384") {
     throw new Error(
@@ -818,8 +813,6 @@ function parseArgs(argv: string[]) {
     console.error("--subject-key-version must be a positive integer");
     usage();
   }
-  // The root signs itself with version 1 (kmsSign), so its subject key can't
-  // be another version.
   if (PROFILES[step].selfSigned && subjectKeyVersion !== "1") {
     console.error("the self-signed root has no --subject-key-version");
     usage();

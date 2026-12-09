@@ -41,8 +41,6 @@ import type { CertIdValues, IssuerHashes } from "../ocsp/ocsp.ts";
 export { issuerMatches, leafIssuerTargets };
 export type { IssuerHashes };
 
-/** DER ecdsa-with-SHA384 signature over `tbs`, by the P-384 key the
- * responder cert certifies. */
 export type SignTbs = (tbs: Uint8Array) => Promise<Uint8Array>;
 
 export type LeafStatus =
@@ -169,14 +167,7 @@ export async function buildLeafOcspResponseDer(
   return new Uint8Array(response.toSchema().toBER(false));
 }
 
-/**
- * Startup check: the KMS key behind `signTbs` must be the key the responder
- * cert certifies. A responder re-issue changes two things at once (the PEM
- * baked into the image and GCP_KMS_KEY_RESOURCE), and if they disagree every
- * signed answer would fail at validators. Signing one probe and checking it
- * against the cert turns that into a failed startup instead, so Cloud Run
- * keeps serving the previous revision. Throws with the reason.
- */
+/** Throws unless `signTbs` signs with the key the responder cert certifies. */
 export async function assertSignerMatchesResponder(
   signTbs: SignTbs,
   responderPem: string,
