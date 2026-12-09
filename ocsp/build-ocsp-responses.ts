@@ -19,15 +19,17 @@
 // realreel-ocsp-root, version 1); override with env RING / LOC / KEY /
 // KEY_VERSION / PROJECT after a responder key rotation. Signing shells out to
 // `gcloud kms asymmetric-sign` — the caller needs roles/cloudkms.signer on the
-// responder key. Every built response is verified before it is written: the
+// responder key, a P-384 key version (EC_SIGN_P384_SHA384) matching the
+// responder certificate. Every built response is verified before it is written: the
 // signature must check out against the responder certificate's public key and
 // the embedded cert must byte-match the trust-source PEM, so a wrong-key or
 // wrong-cert configuration fails here instead of at validators.
 
 import * as pkijs from "pkijs";
 import * as asn1js from "asn1js";
-import { p256 } from "@noble/curves/nist.js";
+import { verifyP384Signature } from "./ecdsa.ts";
 import {
+  assertP384Responder,
   blockBytes,
   bytesEqual,
   certIdMatches,
@@ -35,7 +37,7 @@ import {
   certIdValues,
   icaCertIdTargets,
   KV_KEY_BY_HASH_OID,
-  OID_ECDSA_WITH_SHA256,
+  OID_ECDSA_WITH_SHA384,
   OID_OCSP_BASIC,
   OID_SHA1,
   parseCert,
@@ -50,7 +52,7 @@ export const OUT_FILE_BY_HASH_OID: Record<string, string> = Object.fromEntries(
   ) => [oid, `${kvKey.replace(":", "-")}.der`]),
 );
 
-// Returns a DER ECDSA signature (ecdsa-with-SHA256) over the TBS bytes.
+// Returns a DER ECDSA signature (ecdsa-with-SHA384) over the TBS bytes.
 export type SignTbs = (tbs: Uint8Array) => Promise<Uint8Array>;
 
 export interface BuildOpts {
@@ -108,6 +110,7 @@ export async function buildOcspResponseDer(
   opts: BuildOpts,
 ): Promise<Uint8Array> {
   const responder = parseCert(opts.responderPem);
+  assertP384Responder(responder);
   const target = (await icaCertIdTargets(opts.rootPem, opts.icaPem)).find(
     (t) => t.hashOid === opts.hashOid,
   );
@@ -148,7 +151,7 @@ export async function buildOcspResponseDer(
   const basic = new pkijs.BasicOCSPResponse({
     tbsResponseData: responseData,
     signatureAlgorithm: new pkijs.AlgorithmIdentifier({
-      algorithmId: OID_ECDSA_WITH_SHA256,
+      algorithmId: OID_ECDSA_WITH_SHA384,
     }),
     signature: new asn1js.BitString({ valueHex: toArrayBuffer(signature) }),
     certs: [responder],
@@ -211,12 +214,6 @@ export async function verifyOcspResponseDer(
     toArrayBuffer(blockBytes(response.responseBytes!.response)),
   );
 
-  if (basic.signatureAlgorithm.algorithmId !== OID_ECDSA_WITH_SHA256) {
-    fail(
-      `unexpected signatureAlgorithm ${basic.signatureAlgorithm.algorithmId}`,
-    );
-  }
-
   const tbsData = basic.tbsResponseData;
   if (tbsData.responses.length !== 1) {
     fail(`expected 1 SingleResponse, got ${tbsData.responses.length}`);
@@ -262,14 +259,24 @@ export async function verifyOcspResponseDer(
     }
   }
 
+  if (basic.signatureAlgorithm.algorithmId !== OID_ECDSA_WITH_SHA384) {
+    fail(
+      `unexpected signatureAlgorithm ${basic.signatureAlgorithm.algorithmId}`,
+    );
+  }
+  try {
+    assertP384Responder(certs[0]);
+  } catch (e) {
+    fail((e as Error).message);
+  }
+
   const signerKeyBits = opts.signerKeyBits ?? subjectPublicKeyBits(certs[0]);
-  const digest = new Uint8Array(
-    await crypto.subtle.digest("SHA-256", toArrayBuffer(tbsData.tbsView)),
-  );
-  const sig = p256.Signature.fromBytes(blockBytes(basic.signature), "der")
-    .toBytes("compact");
   if (
-    !p256.verify(sig, digest, signerKeyBits, { lowS: false, prehash: false })
+    !(await verifyP384Signature(
+      blockBytes(basic.signature),
+      tbsData.tbsView,
+      signerKeyBits,
+    ))
   ) {
     fail("signature does not verify against the responder public key");
   }
@@ -310,7 +317,7 @@ async function kmsSignTbs(tbs: Uint8Array): Promise<Uint8Array> {
       "--location",
       loc,
       "--digest-algorithm",
-      "sha256",
+      "sha384",
       "--input-file",
       inFile,
       "--signature-file",

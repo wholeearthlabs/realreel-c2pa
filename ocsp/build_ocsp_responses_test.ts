@@ -1,12 +1,13 @@
-// Builder/self-verify tests: sign with an ephemeral P-256 key (KMS is CLI-only
-// and injected), then check the produced DER parses as a proper RFC 6960
+// Builder/self-verify tests: sign with a throwaway P-384 responder (key + cert;
+// KMS is CLI-only and injected), then check the produced DER parses as a proper RFC 6960
 // response, survives verifyOcspResponseDer, and round-trips through the router
 // against a real openssl-generated request. The encoder itself was also
 // validated externally: openssl `ocsp -respin` reports "Response verify OK"
 // for its output against a scratch CA hierarchy.
 //
 //   deno test --allow-read ocsp/
-import { p256 } from "@noble/curves/nist.js";
+import * as pkijs from "pkijs";
+import * as asn1js from "asn1js";
 import {
   buildOcspResponseDer,
   OUT_FILE_BY_HASH_OID,
@@ -14,30 +15,27 @@ import {
 } from "./build-ocsp-responses.ts";
 import { handleRequest } from "./router.ts";
 import {
+  assertP384Responder,
+  blockBytes,
   bytesEqual,
   KV_KEY_BY_HASH_OID,
+  OID_ECDSA_WITH_SHA384,
+  OID_OCSP_BASIC,
   OID_SHA1,
   OID_SHA256,
+  parseCert,
   toArrayBuffer,
 } from "./ocsp.ts";
+import { makeTestResponder } from "./test-responder.ts";
 
 const dir = new URL("../verifier/trust-sources/realreel/", import.meta.url);
 const rootPem = await Deno.readTextFile(new URL("realreel-c2pa-root.pem", dir));
 const icaPem = await Deno.readTextFile(
   new URL("realreel-claim-signing-ca.pem", dir),
 );
-const responderPem = await Deno.readTextFile(
-  new URL("realreel-ocsp-responder-1.pem", dir),
-);
-
-const priv = p256.utils.randomSecretKey();
-const pub = p256.getPublicKey(priv, false); // uncompressed point, like an SPKI's key bits
-const signTbs = async (tbs: Uint8Array): Promise<Uint8Array> => {
-  const digest = new Uint8Array(
-    await crypto.subtle.digest("SHA-256", toArrayBuffer(tbs)),
-  );
-  return p256.sign(digest, priv, { prehash: false, format: "der" });
-};
+const responder = await makeTestResponder("RealReel OCSP Responder 1");
+const responderPem = responder.pem;
+const signTbs = responder.signTbs;
 
 const NOW = new Date("2026-07-24T12:00:00Z");
 const base = {
@@ -74,7 +72,6 @@ Deno.test("good responses build and self-verify for both CertID hash algorithms"
       hashOid,
       status: "good",
       now: NOW,
-      signerKeyBits: pub,
       expectEmbeddedCertPem: responderPem,
     });
     assert(
@@ -94,19 +91,11 @@ Deno.test("good responses build and self-verify for both CertID hash algorithms"
 });
 
 Deno.test("a high-S responder signature verifies (KMS doesn't normalize S)", async () => {
-  // noble v2 signs low-S by default, so force the other half: s' = n − s.
-  const signTbsHighS = async (tbs: Uint8Array): Promise<Uint8Array> => {
-    const sig = p256.Signature.fromBytes(await signTbs(tbs), "der");
-    const high = sig.hasHighS()
-      ? sig
-      : new p256.Signature(sig.r, p256.Point.Fn.ORDER - sig.s);
-    assert(high.hasHighS(), "test signature is high-S");
-    return high.toBytes("der");
-  };
+  // noble v2 signs low-S by default, so the helper forces s' = n − s.
   const der = await buildOcspResponseDer({
     ...base,
     hashOid: OID_SHA256,
-    signTbs: signTbsHighS,
+    signTbs: responder.signTbsHighS,
   });
   await verifyOcspResponseDer(der, {
     rootPem,
@@ -114,7 +103,6 @@ Deno.test("a high-S responder signature verifies (KMS doesn't normalize S)", asy
     hashOid: OID_SHA256,
     status: "good",
     now: NOW,
-    signerKeyBits: pub,
   });
 });
 
@@ -128,7 +116,6 @@ Deno.test("verification is pinned to the CertID hash algorithm", async () => {
         hashOid: OID_SHA256,
         status: "good",
         now: NOW,
-        signerKeyBits: pub,
       }),
     "sha1 response verified as sha256",
   );
@@ -147,7 +134,6 @@ Deno.test("a tampered response fails signature verification", async () => {
         hashOid: OID_SHA1,
         status: "good",
         now: NOW,
-        signerKeyBits: pub,
       }),
     "tampered response",
   );
@@ -163,7 +149,6 @@ Deno.test("embedded-cert pinning catches the wrong certificate", async () => {
         hashOid: OID_SHA1,
         status: "good",
         now: NOW,
-        signerKeyBits: pub,
         expectEmbeddedCertPem: icaPem, // not the responder
       }),
     "wrong embedded cert",
@@ -184,7 +169,6 @@ Deno.test("revoked responses encode and verify; a good-expecting check rejects t
     hashOid: OID_SHA1,
     status: "revoked",
     now: NOW,
-    signerKeyBits: pub,
   });
   await assertRejects(
     () =>
@@ -194,7 +178,6 @@ Deno.test("revoked responses encode and verify; a good-expecting check rejects t
         hashOid: OID_SHA1,
         status: "good",
         now: NOW,
-        signerKeyBits: pub,
       }),
     "revoked response verified as good",
   );
@@ -228,7 +211,6 @@ Deno.test("an expired response fails self-verification", async () => {
         hashOid: OID_SHA1,
         status: "good",
         now: new Date(NOW.getTime() + 8 * 86_400_000), // past nextUpdate
-        signerKeyBits: pub,
       }),
     "expired response",
   );
@@ -284,4 +266,106 @@ Deno.test("output filenames mirror the KV keys", () => {
     OUT_FILE_BY_HASH_OID[OID_SHA256] === "response-sha256.der",
     "sha256 filename",
   );
+});
+
+Deno.test("responses declare ecdsa-with-SHA384 and verify against the embedded P-384 cert", async () => {
+  const der = await buildOcspResponseDer({ ...base, hashOid: OID_SHA1 });
+  const response = pkijs.OCSPResponse.fromBER(toArrayBuffer(der));
+  assert(
+    response.responseBytes?.responseType === OID_OCSP_BASIC,
+    "basic response",
+  );
+  const basic = pkijs.BasicOCSPResponse.fromBER(
+    toArrayBuffer(blockBytes(response.responseBytes!.response)),
+  );
+  assert(
+    basic.signatureAlgorithm.algorithmId === OID_ECDSA_WITH_SHA384,
+    `signatureAlgorithm (${basic.signatureAlgorithm.algorithmId})`,
+  );
+  // No signerKeyBits override: the key comes from the embedded cert.
+  await verifyOcspResponseDer(der, {
+    rootPem,
+    icaPem,
+    hashOid: OID_SHA1,
+    status: "good",
+    now: NOW,
+  });
+});
+
+Deno.test("a P-256 responder cert is refused at build and at self-verify", async () => {
+  const old = await makeTestResponder("RealReel OCSP Responder 1", "P-256");
+  await assertRejects(
+    () =>
+      buildOcspResponseDer({
+        ...base,
+        hashOid: OID_SHA1,
+        responderPem: old.pem,
+        signTbs: old.signTbs,
+      }),
+    "P-256 responder built",
+  );
+  // A response whose embedded cert is P-256 fails self-verify even when its
+  // signature is good: swap the P-256 cert into an otherwise valid response.
+  const der = await buildOcspResponseDer({ ...base, hashOid: OID_SHA1 });
+  const response = pkijs.OCSPResponse.fromBER(toArrayBuffer(der));
+  const basic = pkijs.BasicOCSPResponse.fromBER(
+    toArrayBuffer(blockBytes(response.responseBytes!.response)),
+  );
+  basic.certs = [parseCert(old.pem)];
+  response.responseBytes!.response = new asn1js.OctetString({
+    valueHex: basic.toSchema().toBER(false),
+  });
+  const swapped = new Uint8Array(response.toSchema().toBER(false));
+  await assertRejects(
+    () =>
+      verifyOcspResponseDer(swapped, {
+        rootPem,
+        icaPem,
+        hashOid: OID_SHA1,
+        status: "good",
+        now: NOW,
+        signerKeyBits: responder.keyBits,
+      }),
+    "P-256 embedded cert verified",
+  );
+});
+
+Deno.test("a signature by a different P-384 key fails self-verify", async () => {
+  const other = await makeTestResponder("RealReel OCSP Responder 1");
+  const der = await buildOcspResponseDer({
+    ...base,
+    hashOid: OID_SHA1,
+    signTbs: other.signTbs, // signs with a key the embedded cert doesn't hold
+  });
+  await assertRejects(
+    () =>
+      verifyOcspResponseDer(der, {
+        rootPem,
+        icaPem,
+        hashOid: OID_SHA1,
+        status: "good",
+        now: NOW,
+      }),
+    "foreign-key signature verified",
+  );
+});
+
+// Merge gate for the P-384 cutover, and a standing guard after it: the code
+// only signs with P-384, so the PEMs it embeds (the refresh job reads one, the
+// ocsp-leaf image bakes in the other) must certify P-384 keys. Red until the
+// re-issued responder certs are committed.
+Deno.test("committed responder certs are P-384", async () => {
+  for (
+    const name of [
+      "realreel-ocsp-responder-1.pem",
+      "realreel-leaf-ocsp-responder-1.pem",
+    ]
+  ) {
+    const cert = parseCert(await Deno.readTextFile(new URL(name, dir)));
+    try {
+      assertP384Responder(cert);
+    } catch (e) {
+      throw new Error(`${name}: ${(e as Error).message}`);
+    }
+  }
 });

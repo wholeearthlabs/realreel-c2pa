@@ -1,13 +1,16 @@
-// Tests for the leaf-status responder core. Everything runs against an
-// ephemeral P-256 "responder key" + a synthetic ICA-shaped issuer, with the
-// real trust-source PEMs exercised where chain identity matters.
+// Tests for the leaf-status responder core. Everything runs against a
+// throwaway P-384 responder (key + cert, see ../ocsp/test-responder.ts) + a
+// synthetic ICA-shaped issuer, with the real ICA PEM exercised where chain
+// identity matters.
 //
 // Run with:  deno task test   (from ocsp-leaf/)
 
 import * as pkijs from "pkijs";
 import * as asn1js from "asn1js";
-import { p256 } from "@noble/curves/nist.js";
+import { verifyP384Signature } from "../ocsp/ecdsa.ts";
+import { makeTestResponder } from "../ocsp/test-responder.ts";
 import {
+  assertSignerMatchesResponder,
   buildLeafOcspResponseDer,
   issuerMatches,
   leafIssuerTargets,
@@ -20,6 +23,7 @@ import type { LeafStatus, ResponderDeps } from "./responder.ts";
 import {
   blockBytes,
   buildOcspRequestDer,
+  OID_ECDSA_WITH_SHA384,
   OID_OCSP_BASIC,
   OID_SHA1,
   parseCert,
@@ -43,54 +47,12 @@ const ICA_PEM = await Deno.readTextFile(
     import.meta.url,
   ),
 );
-const RESPONDER_PEM = await Deno.readTextFile(
-  new URL(
-    "../verifier/trust-sources/realreel/realreel-leaf-ocsp-responder-1.pem",
-    import.meta.url,
-  ),
-);
-
-// Ephemeral P-256 signer standing in for KMS. The real responder cert's key
-// is in KMS, so signature-verification tests check against THIS key rather
-// than the embedded cert (same technique as ocsp/build_ocsp_responses_test.ts).
-const testKp = await crypto.subtle.generateKey(
-  { name: "ECDSA", namedCurve: "P-256" },
-  true,
-  ["sign", "verify"],
-);
-const testKeyBits = new Uint8Array(
-  await crypto.subtle.exportKey("raw", testKp.publicKey),
-);
-async function testSignTbs(tbs: Uint8Array): Promise<Uint8Array> {
-  const p1363 = new Uint8Array(
-    await crypto.subtle.sign(
-      { name: "ECDSA", hash: "SHA-256" },
-      testKp.privateKey,
-      toArrayBuffer(tbs),
-    ),
-  );
-  const canon = (raw: Uint8Array): ArrayBuffer => {
-    let start = 0;
-    while (start < raw.length - 1 && raw[start] === 0) start++;
-    const trimmed = raw.subarray(start);
-    if (trimmed[0] & 0x80) {
-      const padded = new Uint8Array(trimmed.length + 1);
-      padded.set(trimmed, 1);
-      return padded.buffer;
-    }
-    const out = new Uint8Array(trimmed.length);
-    out.set(trimmed);
-    return out.buffer;
-  };
-  return new Uint8Array(
-    new asn1js.Sequence({
-      value: [
-        new asn1js.Integer({ valueHex: canon(p1363.slice(0, 32)) }),
-        new asn1js.Integer({ valueHex: canon(p1363.slice(32)) }),
-      ],
-    }).toBER(false),
-  );
-}
+// Production signs in KMS with the key the responder cert certifies; the test
+// responder holds both halves, so signatures check against the embedded cert.
+const testResponder = await makeTestResponder("RealReel Leaf OCSP Responder 1");
+const RESPONDER_PEM = testResponder.pem;
+const testKeyBits = testResponder.keyBits;
+const testSignTbs = testResponder.signTbs;
 
 const NOW = new Date("2026-07-27T12:00:00Z");
 const TARGETS = await leafIssuerTargets(ICA_PEM);
@@ -194,17 +156,18 @@ Deno.test("respond — good / revoked statuses round-trip, signed by the injecte
       "24h validity window",
     );
 
-    // Signature verifies against the injected ephemeral key.
-    const digest = new Uint8Array(
-      await crypto.subtle.digest(
-        "SHA-256",
-        toArrayBuffer(basic.tbsResponseData.tbsView),
-      ),
+    // ecdsa-with-SHA384, verifying against the responder's P-384 key.
+    assertEquals(
+      basic.signatureAlgorithm.algorithmId,
+      OID_ECDSA_WITH_SHA384,
+      "signatureAlgorithm",
     );
-    const sig = p256.Signature.fromBytes(blockBytes(basic.signature), "der")
-      .toBytes("compact");
     assert(
-      p256.verify(sig, digest, testKeyBits, { lowS: false, prehash: false }),
+      await verifyP384Signature(
+        blockBytes(basic.signature),
+        basic.tbsResponseData.tbsView,
+        testKeyBits,
+      ),
       "signature verifies",
     );
 
@@ -420,4 +383,76 @@ Deno.test("buildLeafOcspResponseDer — openssl-style sanity via pkijs re-parse 
     Array.from(wantKeyHash),
     "responderID byKey",
   );
+});
+
+Deno.test("buildLeafOcspResponseDer — a P-256 responder cert is refused", async () => {
+  const old = await makeTestResponder(
+    "RealReel Leaf OCSP Responder 1",
+    "P-256",
+  );
+  let threw = false;
+  try {
+    await buildLeafOcspResponseDer({
+      certId: await leafCertId([0x33, 0x44]),
+      status: { kind: "good" },
+      responderPem: old.pem,
+      now: NOW,
+      validityMs: 3_600_000,
+      signTbs: old.signTbs,
+    });
+  } catch {
+    threw = true;
+  }
+  assert(threw, "a P-256 responder must not sign");
+});
+
+Deno.test("assertSignerMatchesResponder — passes when the signer holds the cert's key", async () => {
+  await assertSignerMatchesResponder(testSignTbs, RESPONDER_PEM);
+  // KMS doesn't normalize S; a high-S probe is still the right key.
+  await assertSignerMatchesResponder(testResponder.signTbsHighS, RESPONDER_PEM);
+});
+
+Deno.test("assertSignerMatchesResponder — a different P-384 key fails the boot", async () => {
+  const other = await makeTestResponder("RealReel Leaf OCSP Responder 1");
+  let message = "";
+  try {
+    await assertSignerMatchesResponder(other.signTbs, RESPONDER_PEM);
+  } catch (e) {
+    message = (e as Error).message;
+  }
+  assert(
+    message.includes("not the key in the responder cert"),
+    `mismatch reported (${message})`,
+  );
+});
+
+Deno.test("assertSignerMatchesResponder — a KMS refusal names the likely cause", async () => {
+  // What KMS does when GCP_KMS_KEY_RESOURCE still points at the P-256
+  // version: it rejects the sha384 digest field.
+  const refuse = () =>
+    Promise.reject(new Error("KMS asymmetricSign returned 400"));
+  let message = "";
+  try {
+    await assertSignerMatchesResponder(refuse, RESPONDER_PEM);
+  } catch (e) {
+    message = (e as Error).message;
+  }
+  assert(
+    message.includes("GCP_KMS_KEY_RESOURCE") && message.includes("400"),
+    `refusal explained (${message})`,
+  );
+});
+
+Deno.test("assertSignerMatchesResponder — a P-256 responder cert fails the boot", async () => {
+  const old = await makeTestResponder(
+    "RealReel Leaf OCSP Responder 1",
+    "P-256",
+  );
+  let threw = false;
+  try {
+    await assertSignerMatchesResponder(old.signTbs, old.pem);
+  } catch {
+    threw = true;
+  }
+  assert(threw, "a P-256 responder cert must fail the startup check");
 });

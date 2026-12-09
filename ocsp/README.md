@@ -14,7 +14,7 @@ whose status essentially never changes — so nothing signs at request time.
    runs [`build-ocsp-responses.ts`](./build-ocsp-responses.ts): it builds `good`
    responses for the ICA's CertID (SHA-1 and SHA-256 — every hash a client may
    use), signs them via **Cloud KMS** with the `realreel-ocsp-root` key
-   (ecdsa-with-SHA256), self-verifies, cross-verifies with openssl, and publishes
+   (P-384, ecdsa-with-SHA384), self-verifies, cross-verifies with openssl, and publishes
    the DER to **Workers KV** (`response:sha1` / `response:sha256`).
 2. **The Worker** ([`router.ts`](./router.ts)) parses each request (GET
    base64-in-path per RFC 6960 A.1, or POST `application/ocsp-request`) and
@@ -190,7 +190,7 @@ openssl ocsp -issuer "$CERTS/realreel-c2pa-root.pem" \
   -url http://ocsp.realreel.xyz -resp_text -no_nonce \
   -CAfile "$CERTS/realreel-c2pa-root.pem"
 # → Response verify OK ; realreel-claim-signing-ca.pem: good
-#   signed by CN=RealReel OCSP Responder 1 (P-256, root-delegated)
+#   signed by CN=RealReel OCSP Responder 1 (P-384, root-delegated)
 
 # The bot-exemption proof: an empty User-Agent must still get DER, not a challenge.
 curl -s -A '' "http://ocsp.realreel.xyz/$(openssl ocsp \
@@ -208,9 +208,42 @@ logic, so the YAML stays thin `deno run` steps.
 
 - **Responder cert re-issue (annual):** replace
   `verifier/trust-sources/realreel/realreel-ocsp-responder-1.pem` with the newly
-  ceremony-issued cert; the next refresh embeds and verifies against it. If the
-  ceremony minted a new **key version**, also set `KEY_VERSION` (env) in the
-  refresh workflow. Nothing in the Worker changes.
+  ceremony-issued cert; the next refresh embeds and verifies against it. The key
+  must be P-384: `build-ca-certs.ts` refuses any other, and so do the refresh
+  tool and the `ocsp/` tests. If the ceremony minted a new **key version**,
+  change `KEY_VERSION` in `refresh-ocsp.yml` in the same commit as the PEM.
+  Nothing in the Worker changes.
+- **P-384 cutover (one time, December 2026):** both responder keys started on
+  P-256. A Cloud KMS key version can't change its algorithm, so the move is a
+  new **version** of the same key, which keeps the key's IAM bindings (the
+  refresh job's signer grant included):
+
+  ```bash
+  gcloud kms keys update realreel-ocsp-root --default-algorithm=ec-sign-p384-sha384 \
+    --keyring=realreel-ca-v2 --location=us --project="$PROJECT_ID"
+  gcloud kms keys versions create --key=realreel-ocsp-root \
+    --keyring=realreel-ca-v2 --location=us --project="$PROJECT_ID"
+  gcloud kms keys versions describe 2 --key=realreel-ocsp-root \
+    --keyring=realreel-ca-v2 --location=us --project="$PROJECT_ID" \
+    --format='value(algorithm,protectionLevel,state)'
+  # → EC_SIGN_P384_SHA384  HSM  ENABLED
+  ```
+
+  The recorded root mini-ceremony then mints the cert from version 2:
+  `deno run -A ca/tools/build-ca-certs.ts ocsp --root <root.pem>
+  --subject-key-version 2 --out out/realreel-ocsp-responder-1.pem`. Commit it
+  with the leaf responder's new PEM ([`../ocsp-leaf/README.md`](../ocsp-leaf/README.md#ops));
+  the `ocsp/` test "committed responder certs are P-384" stays red until both
+  are in. `KEY_VERSION` in `refresh-ocsp.yml` is already `2`. After the merge,
+  dispatch *Refresh OCSP responses* (status `inherit`), run [Verify](#verify),
+  and once it passes disable the old version:
+  `gcloud kms keys versions disable 1 --key=realreel-ocsp-root …`.
+
+  The old P-256 responder cert stays valid until its `notAfter` (2027-07-25)
+  and carries `ocsp-nocheck`, so it can't be revoked, and validators still
+  accept a response signed under it. Disabling version 1 stops us signing with
+  it; it doesn't stop anyone who can forge a P-256 signature. That window
+  closes when the cert expires.
 - **ICA compromise (revoke ≤ 72 h, CP §3.6):** dispatch *Refresh OCSP responses*
   with `status=revoked`, a `revocation_time`, and optionally
   `revocation_reason=1` (keyCompromise). The status is **sticky**: once the live

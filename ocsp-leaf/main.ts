@@ -12,7 +12,9 @@
 //   DATABASE_URL                 required — verifier_readonly connection
 //   DATABASE_CA_CERT             required unless DATABASE_URL is on this machine —
 //                                the database server's CA (PEM); see db-tls.ts
-//   GCP_KMS_KEY_RESOURCE         required — projects/…/cryptoKeys/realreel-ocsp-ica/cryptoKeyVersions/1
+//   GCP_KMS_KEY_RESOURCE         required — projects/…/cryptoKeys/realreel-ocsp-ica/cryptoKeyVersions/2,
+//                                the P-384 version realreel-leaf-ocsp-responder-1.pem
+//                                certifies (checked at startup: a mismatch fails the boot)
 //   LEAF_RELAY_SECRET            required — shared secret the ocsp Worker sends
 //                                (see relay-auth.ts); health probes are exempt
 //   GCP_KMS_SA_JSON              optional — local/off-GCP auth (else metadata server)
@@ -26,6 +28,7 @@ import type { KmsCredentials } from "../ca/_shared/kms.ts";
 import { databaseCaCert } from "./db-tls.ts";
 import { relayAuthorized } from "./relay-auth.ts";
 import {
+  assertSignerMatchesResponder,
   leafIssuerTargets,
   OCSP_INTERNAL_ERROR,
   OCSP_MALFORMED_REQUEST,
@@ -130,11 +133,13 @@ async function lookupStatus(serialDecimal: string): Promise<LeafStatus> {
 }
 
 // --- KMS signing -----------------------------------------------------------
+// The responder key is P-384 (EC_SIGN_P384_SHA384): KMS takes a SHA-384
+// digest and rejects any other digest field.
 
-async function sha256(data: Uint8Array): Promise<Uint8Array> {
+async function sha384(data: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(
     await crypto.subtle.digest(
-      "SHA-256",
+      "SHA-384",
       data.buffer.slice(
         data.byteOffset,
         data.byteOffset + data.byteLength,
@@ -182,7 +187,7 @@ async function kmsSignViaMetadata(digest: Uint8Array): Promise<Uint8Array> {
         authorization: `Bearer ${token}`,
         "content-type": "application/json",
       },
-      body: JSON.stringify({ digest: { sha256: digestB64 } }),
+      body: JSON.stringify({ digest: { sha384: digestB64 } }),
     },
   );
   if (!resp.ok) {
@@ -202,11 +207,11 @@ function makeSignTbs(): SignTbs {
     let creds: Promise<KmsCredentials> | null = null;
     return async (tbs) => {
       creds ??= loadKmsCredentials();
-      return kmsSignDigest(await sha256(tbs), await creds, "sha256");
+      return kmsSignDigest(await sha384(tbs), await creds, "sha384");
     };
   }
   // Cloud Run: ambient service-account identity.
-  return async (tbs) => kmsSignViaMetadata(await sha256(tbs));
+  return async (tbs) => kmsSignViaMetadata(await sha384(tbs));
 }
 
 // Per-CertID LRU of signed responses, TTL = the response's own validity
@@ -241,11 +246,15 @@ function makeLruCache(maxEntries: number, ttlMs: number): ResponseCache {
 
 const validityMs = validityHours * 3_600_000;
 
+const signTbs = makeSignTbs();
+// Before serving: the KMS key must be the one the baked-in cert certifies.
+await assertSignerMatchesResponder(signTbs, responderPem);
+
 const deps: ResponderDeps = {
   issuerTargets,
   responderPem,
   lookupStatus,
-  signTbs: makeSignTbs(),
+  signTbs,
   now: () => new Date(),
   validityMs,
   cache: makeLruCache(8192, validityMs),

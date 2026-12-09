@@ -8,7 +8,7 @@ WORKDIR /app
 
 # Only what the service actually imports/reads — keeps rebuilds tight.
 COPY ocsp-leaf/ ocsp-leaf/
-COPY ocsp/ocsp.ts ocsp/
+COPY ocsp/ocsp.ts ocsp/ecdsa.ts ocsp/
 COPY ca/_shared/kms.ts ca/_shared/
 COPY verifier/trust-sources/realreel/realreel-claim-signing-ca.pem \
      verifier/trust-sources/realreel/realreel-leaf-ocsp-responder-1.pem \

@@ -13,7 +13,10 @@
 //   deno run -A ca/tools/build-ca-certs.ts ocsp-leaf --ica out/realreel-claim-signing-ca.pem --out out/realreel-leaf-ocsp-responder-1.pem
 //
 // Add --dry-run to build and display the certificate WITHOUT signing (for
-// pre-ceremony review). Project/keyring/location default to
+// pre-ceremony review). Add --subject-key-version N when the subject key has
+// a new KMS key version (a responder re-issue onto a new key; default 1). The
+// signing key is always version 1 of the root or ICA key. Every subject key
+// must be P-384. Project/keyring/location default to
 // realreel-certificate-authority / realreel-ca-v2 / the `us` multi-region;
 // override with env PROJ / RING / LOC.
 //
@@ -425,6 +428,16 @@ export async function buildCaCert(
   const entry = Object.entries(PROFILES).find(([, v]) => v.cn === p.cn);
   if (entry) lintProfile(entry[0], p);
 
+  // Every key in the hierarchy is P-384, responders included. The two OCSP
+  // responders started on P-256; this refuses to certify a P-256 key again
+  // (NSA's December 2026 advisory leaves P-384 as the smallest approved curve).
+  const curve = curveNameFromSpkiDer(inputs.subjectSpkiDer);
+  if (curve !== "P-384") {
+    throw new Error(
+      `subject key for '${p.cn}' is ${curve}; every RealReel CA and responder key must be P-384`,
+    );
+  }
+
   const cert = new pkijs.Certificate();
   cert.version = 2; // v3
 
@@ -618,6 +631,7 @@ export async function renderReview(
   cert: pkijs.Certificate,
   tbs: Uint8Array,
   subjectSpkiDer: Uint8Array,
+  subjectKeyVersion = "1",
 ): Promise<string> {
   const dn = (rdn: pkijs.RelativeDistinguishedNames) =>
     rdn.typesAndValues
@@ -643,7 +657,9 @@ export async function renderReview(
     `Sig algorithm:  ecdsa-with-SHA384, by KMS key '${p.signerKey}'`,
     `Subject key:    EC ${
       curveNameFromSpkiDer(subjectSpkiDer)
-    }, from KMS key '${p.kmsKey}'`,
+    }, from KMS key '${p.kmsKey}'${
+      subjectKeyVersion === "1" ? "" : ` version ${subjectKeyVersion}`
+    }`,
     `SPKI SHA-256:   ${hex(await sha("SHA-256", subjectSpkiDer))}`,
     `SKI:            ${hex(decodeSki(cert))}`,
     `AKI:            ${hex(decodeAki(cert))}`,
@@ -690,14 +706,17 @@ async function gcloud(args: string[]): Promise<void> {
   }
 }
 
-async function kmsPublicKeyDer(key: string): Promise<Uint8Array> {
+async function kmsPublicKeyDer(
+  key: string,
+  version: string,
+): Promise<Uint8Array> {
   const tmp = await Deno.makeTempFile({ suffix: ".pem" });
   await gcloud([
     "kms",
     "keys",
     "versions",
     "get-public-key",
-    "1",
+    version,
     "--key",
     key,
     "--keyring",
@@ -765,7 +784,7 @@ function parseArgs(argv: string[]) {
   const usage = () => {
     console.error(
       "usage: build-ca-certs.ts <root|ica|ocsp|ocsp-leaf> [--root <root.pem>] " +
-        "[--ica <ica.pem>] --out <file> [--dry-run]",
+        "[--ica <ica.pem>] [--subject-key-version <N>] --out <file> [--dry-run]",
     );
     Deno.exit(2);
   };
@@ -792,17 +811,32 @@ function parseArgs(argv: string[]) {
     console.error(`'${step}' requires ${issuerFlag} <issuer.pem>`);
     usage();
   }
-  return { step, issuerPemPath, outPath, dryRun };
+  const subjectKeyVersion = argv.includes("--subject-key-version")
+    ? get("--subject-key-version")
+    : "1";
+  if (!subjectKeyVersion || !/^[1-9]\d*$/.test(subjectKeyVersion)) {
+    console.error("--subject-key-version must be a positive integer");
+    usage();
+  }
+  // The root signs itself with version 1 (kmsSign), so its subject key can't
+  // be another version.
+  if (PROFILES[step].selfSigned && subjectKeyVersion !== "1") {
+    console.error("the self-signed root has no --subject-key-version");
+    usage();
+  }
+  return { step, issuerPemPath, outPath, dryRun, subjectKeyVersion };
 }
 
 if (import.meta.main) {
-  const { step, issuerPemPath, outPath, dryRun } = parseArgs(Deno.args);
+  const { step, issuerPemPath, outPath, dryRun, subjectKeyVersion } = parseArgs(
+    Deno.args,
+  );
   const profile = PROFILES[step];
 
   let issuerCert: pkijs.Certificate | undefined;
   let issuerSpkiDer: Uint8Array;
   if (profile.selfSigned) {
-    issuerSpkiDer = await kmsPublicKeyDer(profile.kmsKey);
+    issuerSpkiDer = await kmsPublicKeyDer(profile.kmsKey, "1");
   } else {
     issuerCert = parseCertFromPem(await Deno.readTextFile(issuerPemPath!));
     assertIssuerCn(issuerCert, profile);
@@ -811,7 +845,7 @@ if (import.meta.main) {
 
   const subjectSpkiDer = profile.selfSigned
     ? issuerSpkiDer
-    : await kmsPublicKeyDer(profile.kmsKey);
+    : await kmsPublicKeyDer(profile.kmsKey, subjectKeyVersion!);
 
   const serialNumber = new Uint8Array(20);
   crypto.getRandomValues(serialNumber);
@@ -825,7 +859,16 @@ if (import.meta.main) {
   });
   const tbs = encodeCertTBS(cert);
 
-  console.log(await renderReview(step, profile, cert, tbs, subjectSpkiDer));
+  console.log(
+    await renderReview(
+      step,
+      profile,
+      cert,
+      tbs,
+      subjectSpkiDer,
+      subjectKeyVersion!,
+    ),
+  );
 
   if (dryRun) {
     console.log("--dry-run: stopping before signature. Nothing was signed.");
