@@ -6,13 +6,12 @@
 [![verifier image](https://img.shields.io/github/package-json/v/wholeearthlabs/realreel-c2pa?filename=verifier%2Fpackage.json&label=verifier)](https://github.com/wholeearthlabs/realreel-c2pa/pkgs/container/realreel-verifier)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](./LICENSE)
 
-**Open-source C2PA signing and verification behind [RealReel](https://realreel.xyz)'s authenticity guarantee.**
+**Open-source C2PA signing and verification behind [RealReel](https://realreel.xyz).**
 
-RealReel is a photo-sharing app that accepts only **genuine, unedited photos
-captured in the app**. That guarantee rests on a hardware-bound
-[C2PA](https://c2pa.org/) signing and verification pipeline. The app is
-closed-source; this repo — how a capture is signed on-device and verified
-server-side — is the part anyone can read, audit, and reuse.
+RealReel is a photo-sharing app that accepts only unedited photos with verifiable
+[C2PA](https://c2pa.org/) capture provenance. The app is closed source. This repo
+is the part anyone can read, audit and reuse: how a capture is signed on the
+device and verified on the server.
 
 ## How it works
 
@@ -32,22 +31,21 @@ flowchart LR
 Every RealReel photo carries a **two-stage C2PA manifest**, signed by a per-user
 key that never leaves the device's secure hardware.
 
-1. **Enroll** (once per device). The device proves its key is hardware-bound via
-   platform attestation (iOS App Attest / Android Key Attestation), and the
-   RealReel CA issues it a short-lived leaf certificate.
-2. **Capture — Stage 1.** The in-app camera signs the frame with the enrolled key.
-3. **Upload — Stage 2.** The app signs an upload manifest that references Stage 1
-   as its `parentOf` ingredient, declares the upload-time transforms (resize,
-   rotate, transcode), and embeds a fresh platform-attestation envelope.
-4. **Verify.** The verifier chain-validates both stages against the trust list,
-   checks revocation, enforces the action allowlist, and validates the Stage 2
-   attestation before any media is accepted.
+1. **Enroll** (once per device). Platform attestation (App Attest / Android Key
+   Attestation) proves the key is hardware-bound, and the RealReel CA issues a
+   short-lived leaf certificate.
+2. **Capture (Stage 1).** The in-app camera signs the frame with that key.
+3. **Upload (Stage 2).** The app signs a manifest that wraps Stage 1 as its
+   `parentOf` ingredient, declares the upload transforms (resize, rotate,
+   transcode) and carries a fresh platform attestation.
+4. **Verify.** The verifier chain-validates both stages, checks revocation,
+   enforces the action allowlist and checks the Stage 2 attestation before
+   accepting the upload.
 
-Trust is keyed by **root certificate**, so it isn't limited to RealReel's own
-camera: adding a camera's root to the trust list lets its captures be trusted as
-the Stage 1 parent of a RealReel Stage 2.
-[`TRUST_ARCHITECTURE.md`](./TRUST_ARCHITECTURE.md) covers the full model, what it
-defends against, and where the guarantee stops — or
+Trust is keyed by **root certificate**, so a capture from another camera whose
+root is on the trust list can serve as Stage 1.
+[`TRUST_ARCHITECTURE.md`](./TRUST_ARCHITECTURE.md) covers the full model and its
+limits, and how to
 [verify a RealReel photo yourself](./TRUST_ARCHITECTURE.md#verify-a-realreel-photo-yourself)
 with `c2patool`.
 
@@ -58,7 +56,7 @@ with `c2patool`.
 | [`trust-core/`](./trust-core) | Trust list, action policies, and C2PA manifest shapes — pure TypeScript, shared by app + verifier. | npm · [`@realreel/c2pa-trust-core`](https://www.npmjs.com/package/@realreel/c2pa-trust-core) |
 | [`native/`](./native)         | Hardware-backed capture signing: an Expo module (Swift / Kotlin) with a TypeScript bridge.      | npm · [`@realreel/photo-attest`](https://www.npmjs.com/package/@realreel/photo-attest)       |
 | [`verifier/`](./verifier)     | C2PA verification service: chain validation, revocation, attestation, TSA checks.               | Container (Node) · Cloud Run                                                                 |
-| [`ca/`](./ca)                 | Enrollment CA and attestation-challenge functions.                                              | Supabase Edge Functions (Deno)                                                               |
+| [`ca/`](./ca)                 | Enrollment CA: the certificate issuer, plus the attestation-challenge and revocation functions. | Container (Deno) · Cloud Run; Supabase Edge Functions (Deno)                                 |
 | [`pki/`](./pki)               | Publishes the CA root and intermediate at `pki.realreel.xyz`.                                   | Cloudflare Worker                                                                            |
 | [`ocsp/`](./ocsp)             | RFC 6960 OCSP at `ocsp.realreel.xyz`, the single AIA host.                                      | Cloudflare Worker                                                                            |
 | [`ocsp-leaf/`](./ocsp-leaf)   | Leaf-certificate status behind that host, signed per request from the certificate ledger.      | Container (Deno) · Cloud Run                                                                 |
@@ -90,8 +88,8 @@ npm run test:ca             # deno test — likewise test:pki, test:ocsp, test:o
 npm run lint                # deno lint + fmt, then eslint, across every workspace
 ```
 
-The Swift and Kotlin sources compile only inside a full Expo app (Xcode /
-Gradle); here, only the TypeScript bridge builds and tests.
+The Swift and Kotlin sources build only inside an Expo app, so here only the
+TypeScript bridge builds and runs tests.
 
 ## Docs
 

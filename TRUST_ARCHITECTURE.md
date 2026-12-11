@@ -74,6 +74,25 @@ The first time a user signs in on a device:
    the RealReel CA, and records the device's public key(s) keyed by certificate
    serial.
 
+The certificate issuer ([`ca/issuer`](./ca/issuer)) builds the certificate.
+Cloud KMS only ever sees its hash:
+
+```mermaid
+sequenceDiagram
+  participant D as Device
+  participant I as Certificate issuer (Cloud Run)
+  participant K as Issuing CA key (Cloud KMS HSM)
+  participant L as Certificate ledger
+  participant O as OCSP (ocsp/, ocsp-leaf/)
+  D->>I: CSR + platform attestation
+  I->>I: verify attestation, match CSR key, build certificate
+  I->>K: SHA-384 of the certificate
+  K-->>I: signature
+  I->>L: record certificate
+  I-->>D: certificate chain
+  O->>L: read status
+```
+
 This is the only point platform attestation runs. Everything downstream relies on
 the enrolled key's signature plus, at upload, a fresh app-integrity check.
 
