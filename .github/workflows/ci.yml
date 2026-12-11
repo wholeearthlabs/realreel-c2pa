@@ -116,6 +116,12 @@ jobs:
         run: deno test --allow-read --allow-env .
         working-directory: ca
 
+      # No test imports the issuer's entry point (it starts a server), so
+      # nothing else type-checks it.
+      - name: ca — deno check (issuer)
+        run: deno check issuer/main.ts
+        working-directory: ca
+
   ocsp:
     name: ocsp Worker (Deno)
     runs-on: ubuntu-latest

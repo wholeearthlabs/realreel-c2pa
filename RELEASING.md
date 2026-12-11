@@ -9,6 +9,7 @@ release output. Know which one you're cutting.
 | `@realreel/photo-attest` | `native/` | npm package | Changesets | merge the "Version Packages" PR | npm publish (OIDC provenance) |
 | verifier | `verifier/` | container image | Changesets (private, no publish) | push `verifier-v<semver>` | GHCR image + SLSA provenance |
 | ocsp-leaf | `ocsp-leaf/` | container image | manual (`deno.json` `version`) | push `ocsp-leaf-v<semver>` | GHCR image + SLSA provenance |
+| ca-issuer | `ca/issuer/` | container image | the git tag only | push `ca-issuer-v<semver>` | GHCR image + SLSA provenance |
 | ca | `ca/` | Deno functions | — (not a workspace) | deploy-from-source | no versioned release |
 
 ## npm packages (Changesets)
@@ -83,6 +84,22 @@ That triggers
 [`publish-ocsp-leaf-image.yml`](.github/workflows/publish-ocsp-leaf-image.yml)
 → `ghcr.io/wholeearthlabs/realreel-ocsp-leaf:0.1.0` with SLSA provenance.
 Deploy with `make deploy-ocsp-leaf TAG=ocsp-leaf-v0.1.0`.
+
+## ca-issuer image (git tag)
+
+The certificate issuer has no in-repo version; the tag is the release. It
+bundles `ca/` code, so tag it after any change to the issuance path
+(`deno info ca/issuer/main.ts` lists it):
+
+```bash
+git tag ca-issuer-v0.1.0
+git push origin ca-issuer-v0.1.0
+```
+
+That triggers
+[`publish-ca-issuer-image.yml`](.github/workflows/publish-ca-issuer-image.yml)
+→ `ghcr.io/wholeearthlabs/realreel-ca-issuer:0.1.0` with SLSA provenance.
+Deploy with `make deploy-ca-issuer TAG=ca-issuer-v0.1.0`.
 
 ## ca
 
