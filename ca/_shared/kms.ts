@@ -5,17 +5,18 @@
 // responder key). The private halves never leave KMS; this module only ever
 // asks KMS to sign a digest of a TBS structure we built locally.
 //
-// Auth flow:
-//   1. Load service account JSON from GCP_KMS_SA_JSON.
-//   2. Import the SA's RSA private key into WebCrypto.
-//   3. Mint a short-lived RS256 JWT asserting we want a token scoped to
-//      cloudkms.googleapis.com.
-//   4. Exchange the JWT at oauth2.googleapis.com/token for a Bearer token.
-//   5. Cache the Bearer token in-process until ~60s before expiry.
-//   6. POST to cloudkms.googleapis.com/v1/{resource}:asymmetricSign.
+// Two ways to get the Bearer token, chosen by whether GCP_KMS_SA_JSON is set:
 //
-// All fetches are restricted to oauth2.googleapis.com and cloudkms.googleapis.com.
-// Deploy with `--allow-net=oauth2.googleapis.com,cloudkms.googleapis.com --allow-env`.
+//   * Unset (Cloud Run, the production issuer): ask the metadata server for a
+//     token for the runtime service account. No key material exists to leak.
+//   * Set (local / off-GCP): sign an RS256 JWT with the service-account key
+//     from the JSON and exchange it at oauth2.googleapis.com/token.
+//
+// Either way the token is cached in-process until ~60s before expiry and used
+// to POST cloudkms.googleapis.com/v1/{resource}:asymmetricSign.
+//
+// Hosts reached: cloudkms.googleapis.com, plus metadata.google.internal or
+// oauth2.googleapis.com for the token.
 
 if (typeof Deno === "undefined") {
   throw new Error(
@@ -46,8 +47,10 @@ export interface KmsCredentials {
   // Full versioned resource path:
   //   projects/.../locations/.../keyRings/.../cryptoKeys/.../cryptoKeyVersions/N
   resource: string;
-  saClientEmail: string;
-  saPrivateKey: CryptoKey;
+  // Present only when GCP_KMS_SA_JSON is set. Absent means the token comes
+  // from the metadata server.
+  saClientEmail?: string;
+  saPrivateKey?: CryptoKey;
   saPrivateKeyId?: string;
 }
 
@@ -64,18 +67,17 @@ function pkcs8PemToDer(pem: string): Uint8Array {
   return out;
 }
 
-// Read GCP_KMS_KEY_RESOURCE and GCP_KMS_SA_JSON from the environment, import
-// the SA RSA key into WebCrypto, and return a ready-to-use credentials handle.
-// Throws KmsError if either env var is missing or malformed.
+// Read GCP_KMS_KEY_RESOURCE and, if set, GCP_KMS_SA_JSON from the environment.
+// With the JSON, import the SA RSA key into WebCrypto; without it, return a
+// handle that authenticates through the metadata server. Throws KmsError if
+// the resource is missing or the JSON is malformed.
 export async function loadKmsCredentials(): Promise<KmsCredentials> {
   const resource = Deno.env.get("GCP_KMS_KEY_RESOURCE");
   if (!resource) {
     throw new KmsError("ENV_MISSING", "GCP_KMS_KEY_RESOURCE is not set");
   }
   const saJsonRaw = Deno.env.get("GCP_KMS_SA_JSON");
-  if (!saJsonRaw) {
-    throw new KmsError("ENV_MISSING", "GCP_KMS_SA_JSON is not set");
-  }
+  if (!saJsonRaw) return { resource };
 
   let sa: ServiceAccountJSON;
   try {
@@ -134,12 +136,16 @@ function b64urlEncodeString(s: string): string {
 // Build and sign an RS256 JWT asserting the service account wants a token
 // scoped to cloudkms.googleapis.com. Audience is oauth2.googleapis.com/token
 // per Google's "JWT Bearer" flow.
-async function mintJwtAssertion(creds: KmsCredentials): Promise<string> {
+async function mintJwtAssertion(
+  clientEmail: string,
+  privateKey: CryptoKey,
+  privateKeyId: string | undefined,
+): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   const header: Record<string, string> = { alg: "RS256", typ: "JWT" };
-  if (creds.saPrivateKeyId) header.kid = creds.saPrivateKeyId;
+  if (privateKeyId) header.kid = privateKeyId;
   const payload = {
-    iss: creds.saClientEmail,
+    iss: clientEmail,
     scope: "https://www.googleapis.com/auth/cloudkms",
     aud: "https://oauth2.googleapis.com/token",
     iat: now,
@@ -150,7 +156,7 @@ async function mintJwtAssertion(creds: KmsCredentials): Promise<string> {
   }`;
   const sigBuf = await crypto.subtle.sign(
     "RSASSA-PKCS1-v1_5",
-    creds.saPrivateKey,
+    privateKey,
     new TextEncoder().encode(signingInput) as BufferSource,
   );
   return `${signingInput}.${b64urlEncode(new Uint8Array(sigBuf))}`;
@@ -167,11 +173,14 @@ interface CachedToken {
 
 let cachedToken: CachedToken | null = null;
 
+const METADATA_TOKEN_URL =
+  "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token";
+
 function credsCacheKey(creds: KmsCredentials): string {
   // Distinguishing on client_email is sufficient — same SA, same scope, same
   // cached token. Resource string is intentionally excluded; one token can
   // sign across multiple keys for the same SA.
-  return creds.saClientEmail;
+  return creds.saClientEmail ?? "metadata";
 }
 
 async function getAccessToken(creds: KmsCredentials): Promise<string> {
@@ -184,32 +193,46 @@ async function getAccessToken(creds: KmsCredentials): Promise<string> {
     return cachedToken.value;
   }
 
-  const assertion = await mintJwtAssertion(creds);
-  const body = new URLSearchParams({
-    grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-    assertion,
-  });
+  let tokenUrl: string;
+  let init: RequestInit;
+  if (creds.saClientEmail && creds.saPrivateKey) {
+    const assertion = await mintJwtAssertion(
+      creds.saClientEmail,
+      creds.saPrivateKey,
+      creds.saPrivateKeyId,
+    );
+    tokenUrl = "https://oauth2.googleapis.com/token";
+    init = {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        assertion,
+      }),
+    };
+  } else {
+    tokenUrl = METADATA_TOKEN_URL;
+    init = { headers: { "Metadata-Flavor": "Google" } };
+  }
 
   let resp: Response;
   try {
-    resp = await fetch("https://oauth2.googleapis.com/token", {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body,
-    });
+    resp = await fetch(tokenUrl, init);
   } catch (e) {
     throw new KmsError(
       "TOKEN_FETCH_FAILED",
-      `Failed to reach oauth2.googleapis.com: ${(e as Error).message}`,
+      `Failed to reach ${new URL(tokenUrl).host} (GCP_KMS_SA_JSON is ${
+        creds.saPrivateKey ? "set" : "unset, so the metadata server is used"
+      }): ${(e as Error).message}`,
     );
   }
 
   if (!resp.ok) {
     const text = await resp.text().catch(() => "");
-    console.error("[kms] token exchange failed", resp.status, text);
+    console.error("[kms] token request failed", resp.status, text);
     throw new KmsError(
       "TOKEN_EXCHANGE_FAILED",
-      `OAuth token exchange returned ${resp.status}`,
+      `Token request to ${new URL(tokenUrl).host} returned ${resp.status}`,
     );
   }
 
@@ -219,13 +242,13 @@ async function getAccessToken(creds: KmsCredentials): Promise<string> {
   } catch (e) {
     throw new KmsError(
       "TOKEN_PARSE_FAILED",
-      `OAuth response was not JSON: ${(e as Error).message}`,
+      `Token response was not JSON: ${(e as Error).message}`,
     );
   }
   if (!json.access_token || typeof json.expires_in !== "number") {
     throw new KmsError(
       "TOKEN_PARSE_FAILED",
-      "OAuth response missing access_token or expires_in",
+      "Token response missing access_token or expires_in",
     );
   }
 

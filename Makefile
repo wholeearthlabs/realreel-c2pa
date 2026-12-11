@@ -4,7 +4,7 @@
 # there's one entry point across the Node workspaces (trust-core, verifier,
 # native) and the Deno workspace (ca).
 
-.PHONY: test test-trust-core test-verifier test-ca lint lint-fix typecheck verify-trust-anchors verify-tsa-list verify-attestation-roots verifier-dev deploy-verifier rollback-verifier deploy-ocsp-leaf rollback-ocsp-leaf
+.PHONY: test test-trust-core test-verifier test-ca lint lint-fix typecheck verify-trust-anchors verify-tsa-list verify-attestation-roots verifier-dev deploy-verifier rollback-verifier deploy-ocsp-leaf rollback-ocsp-leaf deploy-ca-issuer rollback-ca-issuer
 
 # Run every test suite (trust-core + verifier + ca).
 test:
@@ -61,23 +61,33 @@ verifier-dev:
 # Pass YES=1 to skip the confirmation prompt.
 #   make deploy-verifier  TAG=verifier-v0.5.0
 #   make deploy-ocsp-leaf TAG=ocsp-leaf-v0.1.0
-# TAG_PREFIX is set here, not in deploy.env: it's fixed by the service's publish
-# workflow (its tag trigger + metadata-action pattern), both tracked — so it
-# belongs beside them, not in a gitignored per-operator file.
+#   make deploy-ca-issuer TAG=ca-issuer-v0.1.0
+# TAG_PREFIX and PUBLISH_WORKFLOW are set here, not in deploy.env: both are
+# fixed by the service's publish workflow (its file name, tag trigger and
+# metadata-action pattern), all tracked, so they belong beside it, not in a
+# gitignored per-operator file.
 deploy-verifier:
 	@test -n "$(TAG)" || { echo "usage: make deploy-verifier TAG=<verifier-tag>   e.g. verifier-v0.5.0"; exit 1; }
-	TAG_PREFIX=verifier-v DEPLOY_ENV=verifier/deploy.env scripts/deploy-service.sh "$(TAG)" $(if $(YES),-y,)
+	TAG_PREFIX=verifier-v PUBLISH_WORKFLOW=publish-verifier-image.yml DEPLOY_ENV=verifier/deploy.env scripts/deploy-service.sh "$(TAG)" $(if $(YES),-y,)
 
 deploy-ocsp-leaf:
 	@test -n "$(TAG)" || { echo "usage: make deploy-ocsp-leaf TAG=<ocsp-leaf-tag>   e.g. ocsp-leaf-v0.1.0"; exit 1; }
-	TAG_PREFIX=ocsp-leaf-v DEPLOY_ENV=ocsp-leaf/deploy.env scripts/deploy-service.sh "$(TAG)" $(if $(YES),-y,)
+	TAG_PREFIX=ocsp-leaf-v PUBLISH_WORKFLOW=publish-ocsp-leaf-image.yml DEPLOY_ENV=ocsp-leaf/deploy.env scripts/deploy-service.sh "$(TAG)" $(if $(YES),-y,)
+
+deploy-ca-issuer:
+	@test -n "$(TAG)" || { echo "usage: make deploy-ca-issuer TAG=<ca-issuer-tag>   e.g. ca-issuer-v0.1.0"; exit 1; }
+	TAG_PREFIX=ca-issuer-v PUBLISH_WORKFLOW=publish-ca-issuer-image.yml DEPLOY_ENV=ca/issuer/deploy.env scripts/deploy-service.sh "$(TAG)" $(if $(YES),-y,)
 
 # Roll Cloud Run traffic back to a known-good revision. No REV lists revisions.
 #   make rollback-verifier                                    # list
 #   make rollback-verifier  REV=realreel-verifier-00007-abc   # shift traffic
 #   make rollback-ocsp-leaf [REV=realreel-ocsp-leaf-00007-abc]
+#   make rollback-ca-issuer [REV=realreel-ca-issuer-00007-abc]
 rollback-verifier:
 	DEPLOY_ENV=verifier/deploy.env scripts/rollback-service.sh $(REV)
 
 rollback-ocsp-leaf:
 	DEPLOY_ENV=ocsp-leaf/deploy.env scripts/rollback-service.sh $(REV)
+
+rollback-ca-issuer:
+	DEPLOY_ENV=ca/issuer/deploy.env scripts/rollback-service.sh $(REV)

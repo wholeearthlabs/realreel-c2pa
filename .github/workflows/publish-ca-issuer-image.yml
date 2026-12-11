@@ -1,0 +1,81 @@
+name: Publish ca-issuer image (GHCR)
+
+# Builds the certificate issuer image and publishes it to GHCR with SLSA build
+# provenance attached. The issuer signs device certificates with the Claim
+# Signing CA key, so the deployed bytes must be traceable to a commit:
+# scripts/deploy-service.sh refuses to ship a digest whose provenance doesn't
+# verify as this workflow, run for the release tag. See ca/issuer/README.md.
+#
+# Mirrors publish-ocsp-leaf-image.yml, minus the version assertion: the issuer
+# has no in-repo version, only its release tag.
+
+on:
+  push:
+    tags: ['ca-issuer-v*'] # operator tags an issuer release, e.g. ca-issuer-v0.1.0
+  workflow_dispatch:
+
+concurrency:
+  group: publish-ca-issuer-image-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read # checkout (declaring any scope zeroes the rest)
+  packages: write # push to ghcr.io
+  id-token: write # OIDC for build-provenance attestation
+  attestations: write # actions/attest persists the attestation
+
+env:
+  IMAGE: ghcr.io/wholeearthlabs/realreel-ca-issuer
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Derive image tags + labels
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+        with:
+          images: ${{ env.IMAGE }}
+          # ca-issuer-v0.1.0 -> 0.1.0 + sha-<full> + (on a tag) latest.
+          tags: |
+            type=match,pattern=ca-issuer-v(.*),group=1
+            type=sha,format=long
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/') }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      # Context is the MONOREPO ROOT (.): the image pulls in ca/, the relay
+      # check from ocsp-leaf/, and the Claim Signing CA PEM. provenance:false
+      # keeps a plain single-arch manifest, so the pushed digest is the image
+      # itself — the subject the attestation below signs.
+      - name: Build + push
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: ca/issuer/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: false
+
+      # create-storage-record:false: the optional org-artifacts record would need
+      # an extra artifact-metadata:write permission the signed attestation doesn't.
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false

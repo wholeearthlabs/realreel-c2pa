@@ -16,6 +16,7 @@
 #   DEPLOY_ENV=verifier/deploy.env scripts/deploy-service.sh verifier-v0.5.0 [-y]
 #   make deploy-verifier  TAG=verifier-v0.5.0
 #   make deploy-ocsp-leaf TAG=ocsp-leaf-v0.1.0
+#   make deploy-ca-issuer TAG=ca-issuer-v0.1.0
 #
 # Prerequisites (one-time, on your machine):
 #   - gcloud authenticated with deploy rights on the target project
@@ -95,8 +96,16 @@ DIGEST="$(docker buildx imagetools inspect "${GHCR_IMAGE}:${VERSION}" --format '
 # --- 2. verify SLSA build provenance of the EXACT digest we'll ship ---
 if [ "${VERIFY_PROVENANCE}" = "true" ]; then
   command -v gh >/dev/null || die "gh not found (needed for provenance verification; set VERIFY_PROVENANCE=false in deploy.env to skip)"
-  info "Verifying build provenance of ${GHCR_IMAGE}@${DIGEST} against ${ATTEST_REPO}"
+  # Supplied by the service's make target, like TAG_PREFIX.
+  [ -n "${PUBLISH_WORKFLOW:-}" ] || die "no PUBLISH_WORKFLOW — invoke via the
+  service's make target (make deploy-<service>)"
+  # --repo alone accepts an image built by any workflow from any ref, such as a
+  # manual run on an unreviewed branch. Pinning the release tag and the publish
+  # workflow means only that workflow, run for this tag, produced what ships.
+  info "Verifying build provenance of ${GHCR_IMAGE}@${DIGEST}: ${PUBLISH_WORKFLOW} at refs/tags/${GIT_TAG}"
   gh attestation verify "oci://${GHCR_IMAGE}@${DIGEST}" --repo "${ATTEST_REPO}" \
+    --source-ref "refs/tags/${GIT_TAG}" \
+    --signer-workflow "${ATTEST_REPO}/.github/workflows/${PUBLISH_WORKFLOW}" \
     || die "provenance verification FAILED for ${GHCR_IMAGE}@${DIGEST} — refusing to deploy"
 else
   warn "Skipping provenance verification (VERIFY_PROVENANCE=${VERIFY_PROVENANCE})"
