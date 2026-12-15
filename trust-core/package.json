@@ -107,7 +107,7 @@
     "codegen:trust-anchors": "node scripts/generate-client-trust-anchors.mjs"
   },
   "devDependencies": {
-    "@types/node": "^24.19.1",
+    "@types/node": "^26.6.12",
     "typescript": "~7.0.2",
     "vite": "^8.4.1",
     "vitest": "^5.1.2"
