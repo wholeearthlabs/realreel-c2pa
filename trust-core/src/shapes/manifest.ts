@@ -34,6 +34,8 @@ export interface SignatureInfoShape {
  * opaque; downstream consumers walk known label values to surface fields. */
 export interface AssertionShape {
   label?: string;
+  /** Set on every repeat of a label; its URI then ends `<label>__<instance>`. */
+  instance?: number;
   data?: unknown;
 }
 
