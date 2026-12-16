@@ -6,9 +6,9 @@ import {
   type Settings,
 } from "@contentauth/c2pa-node";
 import type { Manifest } from "@contentauth/c2pa-types";
+import { WEB_UPLOAD_LABEL } from "@realreel/c2pa-trust-core";
 import { C2PA_SIGNING_EKU_CONFIG } from "@realreel/verifier/original";
 import * as Sentry from "@sentry/node";
-import { WEB_UPLOAD_LABEL } from "./manifest.js";
 import type { SigningKey } from "./signing-key.js";
 
 /** Tried in order, as the app does (both roots are in the verifier's trust pool). */

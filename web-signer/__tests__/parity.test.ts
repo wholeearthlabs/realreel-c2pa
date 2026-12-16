@@ -88,6 +88,7 @@ describe.each(pairs)("$name", ({ original, native }) => {
     for (const manifest of Object.values(store.manifests!)) {
       if (manifest.signature_info?.issuer === "RealReel") {
         manifest.signature_info.issuer = "Whole Earth Labs LLC";
+        manifest.signature_info.common_name = "RealReel iOS";
       }
     }
     const capture = evaluateCaptureForUpload(store);

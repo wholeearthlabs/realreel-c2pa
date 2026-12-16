@@ -36,7 +36,7 @@ beforeAll(async () => {
   });
   tsa = await startTsa();
   deps = await testDeps([tsa.url]);
-  stored = await makeCapture(deps.key);
+  stored = await makeCapture();
   config = { ...testConfig, assetStorageHostAllowlist: new Set([new URL(storage.url).host]) };
   app = buildServer(config, deps);
 });

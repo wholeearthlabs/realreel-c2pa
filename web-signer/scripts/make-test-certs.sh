@@ -1,10 +1,11 @@
 #!/bin/sh
-# Throwaway certificates for tests and local runs: a root, an intermediate, a
-# claim-signing leaf with the subject a web upload is signed under, and a
+# Throwaway certificates for tests and local runs: a root, an intermediate, the
+# claim-signing leaf of a web upload, the leaf of a capturing device, and a
 # timestamp authority for the tests. Nothing outside <dir> trusts the root.
 #
 #   scripts/make-test-certs.sh <dir>
-#     root.pem, chain.pem (leaf first), key.pem, ica.pem, tsa.pem, tsa-key.pem
+#     root.pem, ica.pem, chain.pem (leaf first), key.pem,
+#     device-chain.pem, device-key.pem, tsa.pem, tsa-key.pem
 set -eu
 
 dir="${1:?usage: make-test-certs.sh <dir>}"
@@ -57,8 +58,10 @@ issue() {
 }
 issue ica "RealReel Test Claim Signing CA" intermediate "$dir/root.pem" "$work/root.key" "$work/ica.key" 3650
 issue leaf "RealReel Web" leaf "$work/ica.pem" "$work/ica.key" "$dir/key.pem" 180
+issue device "RealReel Android" leaf "$work/ica.pem" "$work/ica.key" "$dir/device-key.pem" 180
 issue tsa "RealReel Test TSA" tsa "$work/ica.pem" "$work/ica.key" "$dir/tsa-key.pem" 180
 
 cat "$work/leaf.pem" "$work/ica.pem" > "$dir/chain.pem"
+cat "$work/device.pem" "$work/ica.pem" > "$dir/device-chain.pem"
 cp "$work/ica.pem" "$work/tsa.pem" "$dir"
-chmod 600 "$dir/key.pem" "$dir/tsa-key.pem"
+chmod 600 "$dir/key.pem" "$dir/device-key.pem" "$dir/tsa-key.pem"
