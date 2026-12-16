@@ -45,8 +45,8 @@ export interface TrustedIssuer {
    *
    * Exact, not substring: the verifier's anchor pool also holds every TSA
    * root, including public CAs that issue claim-signing certs, so a cert
-   * whose O merely CONTAINS this string must not route here. Unique across
-   * entries (tested). */
+   * whose O merely CONTAINS this string must not route here. Entries that
+   * share an organization need disjoint `commonNameMatch` pins (tested). */
   issuerMatch: string;
 
   /** Optional pin against `signature_info.common_name` (leaf cert
@@ -63,8 +63,12 @@ export interface TrustedIssuer {
    *
    * A list admits any of several CNs (ProofMode: one per platform).
    *
-   * Undefined entries (e.g. RealReel) match on issuerMatch alone. */
+   * Undefined entries match on issuerMatch alone. */
   commonNameMatch?: string | readonly string[];
+
+  /** Set on a source that signs uploads and never captures.
+   * findTrustedIssuer skips it. */
+  uploadOnly?: true;
 
   /** Subject CN of the root PEM that anchors this issuer's cert chain.
    * Documented here so the metadata stays auditable from the shared
@@ -78,9 +82,9 @@ export interface TrustedIssuer {
 /**
  * The curated list.
  *
- * RealReel (our own captures), Google Pixel (Pixel 8 and later, stock
- * Camera app with Content Credentials) and ProofMode (its iOS and Android
- * camera apps). Add Sony, Leica, Nikon, etc. as their published roots are
+ * RealReel (our own captures, and the website's uploads), Google Pixel (Pixel 8
+ * and later, stock Camera app with Content Credentials) and ProofMode (its iOS
+ * and Android camera apps). Add Sony, Leica, Nikon, etc. as their published roots are
  * verified against real fixtures.
  */
 export const TRUSTED_ISSUERS: ReadonlyArray<TrustedIssuer> = [
@@ -92,8 +96,19 @@ export const TRUSTED_ISSUERS: ReadonlyArray<TrustedIssuer> = [
     // subject O as `signature_info.issuer` (empirically pinned against
     // verifier/__tests__/fixtures/realreel-uploaded.jpg, a Pixel 10 capture).
     // The pre-conformance hierarchy (bare O = "RealReel") is no longer
-    // trusted.
+    // trusted. The CNs are the two device leaf subjects the CA issues
+    // (ca/_shared/attestation/pki.ts).
     issuerMatch: "Whole Earth Labs LLC",
+    commonNameMatch: ["RealReel iOS", "RealReel Android"],
+    rootCommonName: "RealReel C2PA Root CA",
+  },
+  {
+    id: "realreel-web",
+    displayName: "RealReel Web",
+    // The web-signer, which signs uploads made on the website.
+    issuerMatch: "Whole Earth Labs LLC",
+    commonNameMatch: "RealReel Web",
+    uploadOnly: true,
     rootCommonName: "RealReel C2PA Root CA",
   },
   {
@@ -139,14 +154,14 @@ export function matchesCommonName(
 }
 
 /**
- * Look up a trusted issuer by a manifest's `signature_info.issuer`
- * string. Returns the entry whose `issuerMatch` equals the issuer field
- * and whose CN pin (if any) admits the common_name, or null.
+ * Look up the trusted source that could have signed a capture, by the
+ * manifest's `signature_info`. Returns the entry whose `issuerMatch` equals
+ * the issuer field and whose CN pin (if any) admits the common_name, or null.
+ * `uploadOnly` entries never match.
  *
- * Both the client preflight gate (decides whether to accept the upload)
- * and the server's dispatcher (decides which verification profile to
- * run) use this. They MUST agree on the match — sharing this function
- * is what guarantees they do.
+ * The client preflight gate uses this to decide whether to accept a photo.
+ * The verifier's dispatcher matches on the same two fields, and refuses an
+ * upload-only source as a capture by its verification profile.
  *
  * Returns null when:
  *   - signature_info is missing entirely (unsigned manifest).
@@ -161,13 +176,11 @@ export function findTrustedIssuer(manifest: ManifestShape): TrustedIssuer | null
   if (typeof issuer !== "string" || issuer.length === 0) return null;
   const commonName = manifest.signature_info?.common_name;
   return (
-    TRUSTED_ISSUERS.find((entry) => {
-      if (issuer !== entry.issuerMatch) return false;
-      // If this entry pins common_name, require exact match. Entries
-      // without a commonNameMatch (e.g. RealReel) accept any common_name
-      // value (including missing) and route on issuerMatch alone — see
-      // the field's JSDoc for the rationale.
-      return matchesCommonName(entry, commonName);
-    }) ?? null
+    TRUSTED_ISSUERS.find(
+      (entry) =>
+        !entry.uploadOnly &&
+        issuer === entry.issuerMatch &&
+        matchesCommonName(entry, commonName),
+    ) ?? null
   );
 }

@@ -65,7 +65,8 @@ if (included.length === 0) {
   throw new Error("client trust-anchor projection is empty — refusing to emit");
 }
 
-const bundle = included.map((e) => e.pem).join("\n");
+// Sources may share a root file.
+const bundle = [...new Set(included.map((e) => e.pem))].join("\n");
 
 // The bundle is emitted as a template literal so the generated file
 // diffs line-by-line like the PEMs themselves.

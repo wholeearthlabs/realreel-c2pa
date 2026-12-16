@@ -1,6 +1,7 @@
 // Unit tests for the curated trust list. Two flavors of test:
 //
-//   1. Invariants on the list itself — id and issuerMatch uniqueness,
+//   1. Invariants on the list itself — unique ids, no two entries one leaf
+//      could match,
 //      every entry well-formed. These run alongside the shared package's
 //      other vitest suites.
 //
@@ -38,11 +39,18 @@ describe("TRUSTED_ISSUERS list invariants", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it("issuerMatch values are unique", () => {
-    // Two entries under one O would need disjoint CN pins to both be
-    // reachable; none exist yet, so keep the list simple and forbid it.
-    const matches = TRUSTED_ISSUERS.map((entry) => entry.issuerMatch);
-    expect(new Set(matches).size).toBe(matches.length);
+  it("no leaf subject matches two entries", () => {
+    // An unpinned entry matches every CN, so it can't share its organization.
+    for (const [i, entry] of TRUSTED_ISSUERS.entries()) {
+      const others = TRUSTED_ISSUERS.slice(i + 1).filter(
+        (other) => other.issuerMatch === entry.issuerMatch,
+      );
+      for (const other of others) {
+        const [a, b] = [entry, other].map((e) => e.commonNameMatch);
+        expect(a && b, `${entry.id} and ${other.id} both need a CN pin`).toBeTruthy();
+        expect([a!].flat().filter((cn) => [b!].flat().includes(cn))).toEqual([]);
+      }
+    }
   });
 
   it("every entry has a non-empty displayName, issuerMatch, and rootCommonName", () => {
@@ -101,13 +109,16 @@ describe("findTrustedIssuer", () => {
     };
   }
 
-  it("matches the v2 hierarchy via the leaf subject O (common_name not required)", () => {
-    // RealReel entries have no commonNameMatch pin — they route on
-    // issuerMatch alone, accepting any common_name including missing.
-    const result = findTrustedIssuer(
-      manifestWithIssuer("Whole Earth Labs LLC"),
-    );
-    expect(result?.id).toBe("realreel");
+  it("matches a RealReel capture under either device CN", () => {
+    for (const cn of ["RealReel iOS", "RealReel Android"]) {
+      expect(findTrustedIssuer(manifestWithIssuer("Whole Earth Labs LLC", cn))?.id).toBe("realreel");
+    }
+  });
+
+  it("never matches a capture signed as RealReel Web, or under any other RealReel CN", () => {
+    for (const cn of ["RealReel Web", "RealReel", undefined]) {
+      expect(findTrustedIssuer(manifestWithIssuer("Whole Earth Labs LLC", cn)), cn).toBeNull();
+    }
   });
 
   it("does not match the legacy hierarchy", () => {
@@ -119,9 +130,9 @@ describe("findTrustedIssuer", () => {
     // A public CA in the verifier's anchor pool can issue a real cert to any
     // company whose legal name contains a trusted organization's.
     for (const [issuer, cn] of [
-      ["New Whole Earth Labs LLC", undefined],
-      ["Whole Earth Labs LLC Holdings", undefined],
-      ["RealReel Media LLC", undefined],
+      ["New Whole Earth Labs LLC", "RealReel iOS"],
+      ["Whole Earth Labs LLC Holdings", "RealReel iOS"],
+      ["RealReel Media LLC", "RealReel iOS"],
       ["NotGoogle LLC", "Pixel Camera"],
       ["Proofmode Reality Systems LLC Europe", "Proofmode for iOS"],
     ] as const) {

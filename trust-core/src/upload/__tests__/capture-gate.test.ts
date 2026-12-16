@@ -17,7 +17,8 @@ function manifest(
   };
 }
 
-const REALREEL = { issuer: "Whole Earth Labs LLC" };
+const REALREEL = { issuer: "Whole Earth Labs LLC", common_name: "RealReel iOS" };
+const REALREEL_WEB = { issuer: "Whole Earth Labs LLC", common_name: "RealReel Web" };
 const PIXEL = { issuer: "Google LLC", common_name: "Pixel Camera" };
 const GOOGLE_PHOTOS = { issuer: "Google LLC", common_name: "Google Photos" };
 const ACME = { issuer: "Acme Cameras" };
@@ -149,6 +150,13 @@ describe("evaluateCaptureForUpload: rejected", () => {
       }),
     ],
     [
+      "a photo already uploaded from the website",
+      store({
+        upload: manifest(REALREEL_WEB, OPENED, [parentOf("capture")]),
+        capture: manifest(REALREEL, CREATED),
+      }),
+    ],
+    [
       "a trusted capture declaring an edit",
       store({ capture: manifest(PIXEL, [...CREATED, { action: "c2pa.cropped" }]) }),
     ],
@@ -179,6 +187,10 @@ describe("evaluateCaptureForUpload: rejected", () => {
     ],
   ])("AI_GENERATED, ahead of trust: %s", (_, s) => {
     expect(rejection(s)).toBe("AI_GENERATED");
+  });
+
+  it("ISSUER_NOT_TRUSTED: a capture signed as RealReel Web, which only signs uploads", () => {
+    expect(rejection(store({ capture: manifest(REALREEL_WEB, CREATED) }))).toBe("ISSUER_NOT_TRUSTED");
   });
 
   it("MANIFEST_MALFORMED: no resolvable active manifest, or an Update Manifest with no capture", () => {
