@@ -57,7 +57,7 @@ export async function fixturesReady(names: string[]): Promise<boolean> {
 
 const trustConfig = await loadTrustConfig(resolve(import.meta.dirname, "../../trust-sources.yaml"));
 
-const bundle = (pems: string[]): string => pems.map((p) => p.trim()).join("\n") + (pems.length ? "\n" : "");
+const bundle = (pems: string[]): string => [...new Set(pems.map((p) => p.trim()))].join("\n") + (pems.length ? "\n" : "");
 
 export const TRUST_LISTS = {
   /** Every claim-signing anchor in trust-sources.yaml (RealReel, Pixel, ProofMode). */

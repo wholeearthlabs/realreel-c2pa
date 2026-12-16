@@ -144,6 +144,12 @@ Only RealReel-signed active manifests are accepted (**force-wrap**): a raw
 foreign-issuer upload is rejected. Trusted third-party captures are validated as
 wrapped Stage 1 *parents* against their own trust anchor.
 
+A browser has no hardware-backed key, so an upload made on the website is
+signed by a RealReel server, the [web-signer](./web-signer), under its own
+certificate name. That certificate can sign uploads but never a capture. The
+verifier applies every check above except the device attestation; in its place,
+the signed challenge must have been issued to the user who is posting.
+
 Before any of that, generative-AI provenance is refused outright: if the active
 manifest, or any manifest it references through an ingredient, declares an action
 whose IPTC `digitalSourceType` is `trainedAlgorithmicMedia` (a model produced

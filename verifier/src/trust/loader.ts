@@ -24,6 +24,7 @@ import type {
   TrustSourceConfig,
   TsaRoot,
   TsaRootConfig,
+  VerificationProfile,
 } from "./types.js";
 
 interface RawConfig {
@@ -166,10 +167,9 @@ export async function loadTrustConfig(
   // concatenated with newlines so the OpenSSL-style parser inside
   // c2pa-rs reads each as a separate certificate. c2pa-rs's TSA
   // validator pulls from the same pool when verify_timestamp_trust is
-  // enabled (see verify.ts).
+  // enabled (see verify.ts). Sources may share a root file.
   const trustAnchorsBundle = [
-    ...sources.map((s) => s.rootCertPem.trim()),
-    ...tsaRoots.map((t) => t.rootCertPem.trim()),
+    ...new Set([...sources, ...tsaRoots].map((e) => e.rootCertPem.trim())),
   ].join("\n");
 
   // Precompute the loaded-id set for identifyTrustSource()'s hot-path
@@ -221,6 +221,12 @@ function validateRevocationConfig(revocation: unknown, ctx: string): void {
   }
 }
 
+const VERIFICATION_PROFILES: ReadonlySet<VerificationProfile> = new Set([
+  "realreel",
+  "realreel_web",
+  "wrap_parent_only",
+]);
+
 function validateSourceConfig(
   cfg: TrustSourceConfig,
   yamlPath: string,
@@ -248,20 +254,17 @@ function validateSourceConfig(
   if (!cfg.root_cert || typeof cfg.root_cert !== "string") {
     throw new Error(`${ctx} '${cfg.id}': missing or non-string 'root_cert'`);
   }
-  if (
-    cfg.verification_profile !== "realreel" &&
-    cfg.verification_profile !== "wrap_parent_only"
-  ) {
+  if (!VERIFICATION_PROFILES.has(cfg.verification_profile)) {
     throw new Error(
-      `${ctx} '${cfg.id}': unknown verification_profile '${cfg.verification_profile}' (expected 'realreel' or 'wrap_parent_only')`,
+      `${ctx} '${cfg.id}': unknown verification_profile '${cfg.verification_profile}' (expected one of: ${[...VERIFICATION_PROFILES].join(", ")})`,
     );
   }
   if (cfg.revocation !== undefined) {
     // RealReel certificates are revoked through the issued-certificates
     // ledger; the verifier never contacts RealReel's own responder.
-    if (cfg.verification_profile === "realreel") {
+    if (cfg.verification_profile !== "wrap_parent_only") {
       throw new Error(
-        `${ctx} '${cfg.id}': a 'realreel' source cannot declare 'revocation' (revocation comes from the ledger)`,
+        `${ctx} '${cfg.id}': a '${cfg.verification_profile}' source cannot declare 'revocation' (revocation comes from the ledger)`,
       );
     }
     validateRevocationConfig(cfg.revocation, `${ctx} '${cfg.id}'`);

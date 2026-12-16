@@ -11,10 +11,12 @@
 //      the same code.
 //   3. Identify the trust source from the active manifest's
 //      signature_info.issuer.
-//   4. Force-wrap: the active manifest MUST be RealReel-signed. A
+//   4. Force-wrap: the active manifest MUST be RealReel-signed, by an
+//      enrolled device (realreel) or the web-signer (realreel_web). A
 //      foreign-issuer active manifest (a raw single-stage Pixel capture
 //      uploaded directly) is rejected — every upload must carry a
-//      RealReel Stage 2. There is ONE ingestion profile (realreel).
+//      RealReel Stage 2. Both run verifyRealReel and differ only in how it
+//      ties the upload to its signer.
 //   5. Run the realreel profile; it returns the sanitized manifest store,
 //      which the orchestrator passes back to the caller.
 
@@ -54,11 +56,11 @@ import {
 export interface VerifyArgs {
   assetBytes: Buffer;
   mimeType: string;
-  /** The uploader's JWT subject. Part of the verifier's HTTP request
-   *  contract (server.ts parses + forwards it), but it does NOT gate
-   *  verification: the verifier is user-anonymous. Stage-2 attestation
-   *  forces own-key signing; the enrollment-time user_id↔key_id link is the
-   *  revocation handle, not an upload-time check. Retained for telemetry. */
+  /** The uploader's JWT subject. An upload signed by the web-signer must
+   *  carry a challenge issued to this user. A device-signed upload is not
+   *  checked against it: Stage-2 attestation forces own-key signing; the
+   *  enrollment-time user_id↔key_id link is the revocation handle, not an
+   *  upload-time check. */
   expectedUserId: string;
   /** The uploader's declared location choice, forwarded UNSIGNED from the
    *  request (server.ts validates it). Drives the location-privacy gate: a
@@ -240,6 +242,7 @@ export async function verify(args: VerifyArgs): Promise<VerifyResult> {
   const {
     assetBytes,
     mimeType,
+    expectedUserId,
     declaredLocation,
     trustConfig,
     playIntegrityConfig,
@@ -341,7 +344,8 @@ export async function verify(args: VerifyArgs): Promise<VerifyResult> {
   // trust bundle ONLY to validate Pixel *parents* in wrap mode, never to
   // ingest a Pixel-active file. UNTRUSTED_ISSUER is the closest existing
   // code — the cert chain is trusted, but not as a RealReel Stage 2.
-  if (source.profile !== "realreel") {
+  const isWebUpload = source.profile === "realreel_web";
+  if (source.profile !== "realreel" && !isWebUpload) {
     throw new VerifyError(
       VerifyErrorCode.UNTRUSTED_ISSUER,
       `active manifest issuer '${issuer}' (${source.name}) is not RealReel — ` +
@@ -371,6 +375,7 @@ export async function verify(args: VerifyArgs): Promise<VerifyResult> {
     fetchesOcsp(trustConfig, networkRevocation)
       ? (ocspHosts) => readStoreWithOcsp(assetBytes, normalizedMime, trustConfig, ocspHosts)
       : undefined,
+    isWebUpload ? expectedUserId : undefined,
   );
 
   // Derive displayed metadata from the now-verified bytes + active manifest.
@@ -394,7 +399,7 @@ function readActiveIssuer(store: ManifestStoreShape): string | null {
 }
 
 // Resolve the active manifest's signature_info.common_name. Pinned by
-// entries in TRUSTED_ISSUERS whose commonNameMatch is set (today: Pixel and ProofMode).
+// the entries in TRUSTED_ISSUERS whose commonNameMatch is set.
 // May legitimately be absent on a manifest — identifyTrustSource treats
 // null and undefined identically for the equality check.
 function readActiveCommonName(store: ManifestStoreShape): string | null {

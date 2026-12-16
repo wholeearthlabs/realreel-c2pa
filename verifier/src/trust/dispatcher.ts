@@ -10,7 +10,9 @@
 // pins one, of `common_name` with its `commonNameMatch`. Never substring: a
 // pooled CA would issue a real cert to an organization whose name merely
 // contains a trusted one. The criteria are the client preflight gate's
-// (findTrustedIssuer in @realreel/c2pa-trust-core), so both agree.
+// (findTrustedIssuer in @realreel/c2pa-trust-core), so both agree. Unlike the
+// gate this also resolves upload-only sources; their verification profile is
+// what keeps them from vouching for a capture.
 
 import { TRUSTED_ISSUERS, matchesCommonName } from "@realreel/c2pa-trust-core";
 import type {
@@ -39,9 +41,7 @@ import type {
  *   c2pa-node (signature_info.issuer).
  * @param signatureCommonName  The leaf cert's subject CN as surfaced by
  *   c2pa-node (signature_info.common_name). Consulted only by entries
- *   whose `commonNameMatch` is set (today: Pixel and ProofMode);
- *   ignored by entries without a pin. Pass null / undefined when
- *   absent.
+ *   whose `commonNameMatch` is set. Pass null / undefined when absent.
  */
 export function identifyTrustSource(
   signatureIssuer: string,

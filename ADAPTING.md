@@ -45,14 +45,15 @@ Three things aren't a config flip — they're the heart of what makes this
    (the `root_cert` paths in `verifier/trust-sources.yaml`) with your CA's root, run your own issuing hierarchy (the `register-signing-key` function
    signs leaves via a Cloud KMS HSM key), and update
    `trust-core/src/trust-list/trusted-issuers.ts` + `verifier/trust-sources.yaml`.
-   **Note:** the verifier matches trust on the *issuer* DN (your CA's subject),
-   not the leaf subject — so rebranding means re-issuing your CA hierarchy, not
-   just changing the leaf-DN env vars above.
+   **Note:** the verifier checks the chain against your root, then matches the
+   leaf subject's organization and common name to a `trusted-issuers.ts` entry,
+   so that entry and the leaf-DN env vars above must agree.
 2. **Your assertion namespace.** RealReel emits `org.realreel.capture` /
-   `org.realreel.app_attest` / `org.realreel.play_integrity`. Rename to your own
+   `org.realreel.app_attest` / `org.realreel.play_integrity` /
+   `org.realreel.web_upload`. Rename to your own
    namespace on both the signing (`native/`) and verifying (`verifier/`) sides.
-3. **Your datastore.** The verifier abstracts its two stateful dependencies —
-   revocation lookup and single-use nonce burn — behind the `VerifierDatastore`
+3. **Your datastore.** The verifier abstracts its stateful dependencies —
+   revocation lookup and single-use challenge burns — behind the `VerifierDatastore`
    port (`verifier/src/ports.ts`). Implement that interface over your own store
    and pass it to `verify()`; the default is a Postgres adapter
    (`verifier/src/db.ts`).
