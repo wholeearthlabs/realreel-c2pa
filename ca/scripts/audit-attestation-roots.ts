@@ -51,10 +51,14 @@ const ACKNOWLEDGED_UNPUBLISHED_PINS: Record<string, string> = {
     "until that population ages out; the expiry gate above is the backstop.",
 };
 
-// Roots Google publishes that we deliberately do not pin. Expected to stay
-// empty: an unpinned published root means enrollment failures for devices
-// chaining to it. Add one only to drop support for that population, and say why.
-const ACKNOWLEDGED_UNPINNED_PUBLISHED: Record<string, string> = {};
+// Roots Google publishes that we deliberately do not pin. An unpinned root means
+// enrollment failures for devices chaining to it, so add one only if no key we
+// enroll does, or to drop support for that population, and say why.
+const ACKNOWLEDGED_UNPINNED_PUBLISHED: Record<string, string> = {
+  "186b2e7eeb8d5b6a644fb6cf26d03ffed25c803da1fb7791d798dac390c4ae28":
+    "PQC Key Attestation CA1 (ML-DSA-87). Google uses it only for post-quantum keys; " +
+    "enrolled keys are P-256 and still chain to the ECDSA or RSA root.",
+};
 
 async function sha256OfPem(pem: string): Promise<string> {
   const digest = await crypto.subtle.digest(
