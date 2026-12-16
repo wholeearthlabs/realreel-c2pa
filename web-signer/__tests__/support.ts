@@ -20,6 +20,7 @@ import { C2PA_SIGNING_EKU_CONFIG, loadTrustConfig } from "@realreel/verifier/ori
 import { verify, type VerifyResult } from "@realreel/verifier/verify";
 import piexif from "piexifjs";
 import sharp from "sharp";
+import { expect } from "vitest";
 import type { Config } from "../src/config.js";
 import type { SignerDeps } from "../src/signer.js";
 import { loadPemSigningKey, type SigningKey } from "../src/signing-key.js";
@@ -216,8 +217,9 @@ export async function readStore(jpeg: Buffer): Promise<ManifestStoreShape> {
   return reader!.json() as unknown as ManifestStoreShape;
 }
 
-/** The verifier's full verdict on an upload, with its database lookups stubbed. */
-export function verifyUpload(
+/** The verifier's full verdict on an upload, with its database lookups stubbed.
+ * An accepted upload must have used up its own challenge, for the user posting. */
+export async function verifyUpload(
   jpeg: Buffer,
   declaredLocation: "none" | "general" | "precise",
   { trustConfig }: SignerDeps,
@@ -232,12 +234,16 @@ export function verifyUpload(
     issued_at: new Date(Date.now() - day),
     expires_at: new Date(Date.now() + day),
   };
-  return verify({
+  const burned: string[][] = [];
+  const burnWebUpload = async (...args: string[]) => void burned.push(args);
+  const result = await verify({
     assetBytes: jpeg,
     mimeType: "image/jpeg",
     expectedUserId: "user",
     declaredLocation,
     trustConfig,
-    datastore: { lookup: async () => row, burnWebUpload: async () => {} } as never,
+    datastore: { lookup: async () => row, burnWebUpload } as never,
   });
+  expect(burned).toEqual([[CHALLENGE, "user"]]);
+  return result;
 }

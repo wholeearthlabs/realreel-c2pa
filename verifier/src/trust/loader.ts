@@ -241,7 +241,7 @@ function validateSourceConfig(
   // root) but identifyTrustSource() would always return null for it
   // (manifests fail-closed as UNTRUSTED_ISSUER). Throwing at startup surfaces
   // the misconfiguration instead of failing closed silently.
-  const known = TRUSTED_ISSUERS.some((entry) => entry.id === cfg.id);
+  const known = TRUSTED_ISSUERS.find((entry) => entry.id === cfg.id);
   if (!known) {
     throw new Error(
       `${ctx}: id '${cfg.id}' has no matching entry in ` +
@@ -257,6 +257,12 @@ function validateSourceConfig(
   if (!VERIFICATION_PROFILES.has(cfg.verification_profile)) {
     throw new Error(
       `${ctx} '${cfg.id}': unknown verification_profile '${cfg.verification_profile}' (expected one of: ${[...VERIFICATION_PROFILES].join(", ")})`,
+    );
+  }
+  // Under any other profile, an upload-only issuer could vouch for captures.
+  if ((known.uploadOnly === true) !== (cfg.verification_profile === "realreel_web")) {
+    throw new Error(
+      `${ctx} '${cfg.id}': verification_profile 'realreel_web' is for upload-only issuers, and they can have no other`,
     );
   }
   if (cfg.revocation !== undefined) {

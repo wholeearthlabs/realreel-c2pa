@@ -12,9 +12,7 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { defaultDeps } from "../register-signing-key/index.ts";
 import {
   bytesToBase64,
-  ctEqual,
   extractCSRSpkiDer,
-  extractSpkiDer,
   parseCertFromPem,
   parseCSRFromPem,
 } from "../_shared/attestation/pki.ts";
@@ -26,16 +24,16 @@ if (!csrPath || !chainPath) {
   Deno.exit(2);
 }
 
-// The handler checks that the KMS key is the intermediate's, so an
-// intermediate other than production's also rules out production's key.
-const production = Deno.readTextFileSync(
+// The handler checks that the KMS key is the intermediate's, so refusing every
+// intermediate under the production root also rules out production's keys.
+const productionRoot = parseCertFromPem(Deno.readTextFileSync(
   new URL(
-    "../../verifier/trust-sources/realreel/realreel-claim-signing-ca.pem",
+    "../../verifier/trust-sources/realreel/realreel-c2pa-root.pem",
     import.meta.url,
   ),
-);
-const spkiOf = (pem: string) => extractSpkiDer(parseCertFromPem(pem));
-if (ctEqual(spkiOf(defaultDeps.getIntermediatePem()), spkiOf(production))) {
+));
+const intermediate = parseCertFromPem(defaultDeps.getIntermediatePem());
+if (await intermediate.verify(productionRoot)) {
   throw new Error("refusing to issue from the production CA");
 }
 

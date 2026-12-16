@@ -3,6 +3,7 @@
 // the chain.
 
 import { assert, assertEquals, assertThrows } from "std/assert/mod.ts";
+import * as asn1js from "asn1js";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import {
   bytesToBase64,
@@ -61,17 +62,30 @@ function idToken({
 
 const daysFromNow = (days: number) =>
   new Date(Date.now() + days * 86_400_000).toISOString();
-const row = (age: number, revoked = false) => ({
+const row = (
+  age: number,
+  { revoked = false, superseded = false, platform = "web", key_id = keyId } =
+    {},
+) => ({
+  platform,
+  key_id,
   leaf_cert_pem: `leaf issued ${age} days ago`,
   issued_at: daysFromNow(-age),
   expires_at: daysFromNow(180 - age),
   revoked_at: revoked ? daysFromNow(-1) : null,
+  superseded_at: superseded ? daysFromNow(-1) : null,
 });
 
 async function ask(
-  { ledger = [] as ReturnType<typeof row>[], writeError = "", ...options }: {
+  {
+    ledger = [] as ReturnType<typeof row>[],
+    writeError = "",
+    kmsMatches = true,
+    ...options
+  }: {
     ledger?: ReturnType<typeof row>[];
     writeError?: string;
+    kmsMatches?: boolean;
     token?: string;
     keyId?: string;
     csrPem?: string;
@@ -79,16 +93,28 @@ async function ask(
 ) {
   const recorded: Record<string, string>[] = [];
   let signatures = 0;
+  type Column = "platform" | "key_id" | "expires_at";
+  let rows = ledger;
   const query = {
     select: () => query,
-    eq: () => query,
-    order: () => Promise.resolve({ data: ledger, error: null }),
+    eq: (column: Column, value: string) => {
+      rows = rows.filter((r) => r[column] === value);
+      return query;
+    },
+    order: (column: Column, { ascending }: { ascending: boolean }) => {
+      const sign = ascending ? 1 : -1;
+      const data = rows.toSorted((a, b) =>
+        sign * a[column].localeCompare(b[column])
+      );
+      return Promise.resolve({ data, error: null });
+    },
   };
   const deps = {
     googleKeys,
     makeServiceRoleClient: () => ({
       from: () => query,
-      rpc: (_: string, args: Record<string, string>) => {
+      rpc: (name: string, args: Record<string, string>) => {
+        assertEquals(name, "record_web_certificate");
         recorded.push(args);
         return Promise.resolve({
           error: writeError ? { message: writeError } : null,
@@ -101,7 +127,8 @@ async function ask(
       return Promise.resolve(new Uint8Array([0x30, 6, 2, 1, 1, 2, 1, 1]));
     },
     getIntermediatePem: () => intermediatePem,
-    ensureIntermediateMatchesKms: () => Promise.resolve(),
+    ensureIntermediateMatchesKms: () =>
+      kmsMatches ? Promise.resolve() : Promise.reject(new Error("mismatch")),
   } as unknown as WebLeafDeps;
   const response = await withEnv(env, async () =>
     handleWebLeaf(
@@ -134,27 +161,49 @@ Deno.test("web leaf: issues an AL1 RealReel Web certificate and records it", asy
     ["US", "Whole Earth Labs LLC", "RealReel Web"],
   );
   assert(findExtensionByOid(leaf, "1.3.6.1.4.1.62558.4"), "CPL record");
+  const level = findExtensionByOid(leaf, "1.3.6.1.4.1.62558.3")!;
+  assertEquals(
+    asn1js.fromBER(level as BufferSource).result.valueBlock.toString(),
+    "1.3.6.1.4.1.62558.3.10",
+  );
   const days = (leaf.notAfter.value.getTime() - Date.now()) / 86_400_000;
   assertEquals(Math.round(days), 180);
 
   assertEquals(recorded.length, 1);
+  const serial = leaf.serialNumber.valueBlock.valueHexView.toHex();
+  assertEquals(recorded[0].p_cert_serial_number, `${BigInt("0x" + serial)}`);
   assertEquals(recorded[0].p_cert_chain_pem, body.leafChainPEM);
   assertEquals(recorded[0].p_key_id, keyId);
   assertEquals(recorded[0].p_expires_at, leaf.notAfter.value.toISOString());
 });
 
 Deno.test("web leaf: keeps the current certificate until two thirds of its life", async () => {
-  const current = await ask({ ledger: [row(119), row(170)] });
+  const current = await ask({
+    ledger: [
+      row(170),
+      row(119),
+      row(1, { platform: "ios" }),
+      row(1, { key_id: "another key" }),
+    ],
+  });
   assertEquals(current.body.leafChainPEM, "leaf issued 119 days ago");
   assertEquals(current.signatures, 0);
 
   const due = await ask({ ledger: [row(121)] });
   assertEquals([due.status, due.signatures, due.recorded.length], [200, 1, 1]);
+
+  const superseded = await ask({ ledger: [row(1, { superseded: true })] });
+  assertEquals([superseded.status, superseded.signatures], [200, 1]);
+});
+
+Deno.test("web leaf: signs nothing when the KMS key isn't the intermediate's", async () => {
+  const { status, signatures } = await ask({ kmsMatches: false });
+  assertEquals([status, signatures], [500, 0]);
 });
 
 Deno.test("web leaf: a revoked certificate retires the key", async () => {
   const { status, signatures } = await ask({
-    ledger: [row(1), row(130, true)],
+    ledger: [row(1), row(130, { revoked: true })],
   });
   assertEquals([status, signatures], [403, 0]);
 });
