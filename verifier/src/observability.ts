@@ -44,6 +44,10 @@ export function initObservability(config: Config): void {
     // auto error capture goes through shouldReportFastifyError.
     integrations: [
       SentrySdk.fastifyIntegration({ shouldHandleError: shouldReportFastifyError }),
+      // server.ts attaches the request fields worth having.
+      SentrySdk.requestDataIntegration({
+        include: { cookies: false, data: false, headers: false },
+      }),
     ],
     // Events only — no perf traces. The verifier is short-lived per
     // request and traces add cost without much signal at this scope.
