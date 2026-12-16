@@ -11,6 +11,7 @@ import {
   isTimestampUpdateManifest,
   requireFreshCapture,
   resolveParentOfIngredient,
+  type ValidationResultsBucketsShape,
 } from "@realreel/c2pa-trust-core";
 import { VerifyError, VerifyErrorCode } from "../errors.js";
 import type { ManifestShape, ManifestStoreShape } from "../c2pa-shape.js";
@@ -236,9 +237,29 @@ export function enforceParentRevocationStatus(
       typeof d.ingredientAssertionURI === "string" &&
       uris.has(d.ingredientAssertionURI),
   );
+  requireFetchedNotRevoked(
+    deltas.map((d) => d.validationDeltas ?? {}),
+    source,
+  );
+}
+
+/** enforceParentRevocationStatus for a file whose active manifest IS the
+ * capture: with no ingredient referencing it, c2pa-rs files its OCSP codes
+ * under the active manifest. */
+export function enforceOriginalRevocationStatus(
+  store: ManifestStoreShape,
+  source: ResolvedTrustSource,
+): void {
+  if (!source.revocation) return;
+  requireFetchedNotRevoked([store.validation_results?.activeManifest ?? {}], source);
+}
+
+function requireFetchedNotRevoked(
+  reports: ValidationResultsBucketsShape[],
+  source: ResolvedTrustSource,
+): void {
   const seen: string[] = [];
-  for (const delta of deltas) {
-    const buckets = delta.validationDeltas ?? {};
+  for (const buckets of reports) {
     if ((buckets.success ?? []).some(isFetchedNotRevoked)) return;
     for (const bucket of ["success", "informational", "failure"] as const) {
       for (const e of buckets[bucket] ?? []) {
