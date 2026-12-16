@@ -62,3 +62,9 @@ verifier/trust-sources.dev.yaml
 # `supabase secrets set` — which links a project and drops .temp state carrying
 # the app project's ref + org id. This repo is public.
 /supabase/
+
+# Originals with exact GPS and the app uploads made from them, for the web-signer
+# parity test. Local only.
+web-signer/__tests__/parity-pairs/
+# Throwaway certificates (npm run dev-certs -w web-signer).
+web-signer/dev-certs/
