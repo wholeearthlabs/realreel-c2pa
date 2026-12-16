@@ -222,6 +222,15 @@ function registerRoutes(
       mimeType,
       declaredLocation,
     } = body;
+    Sentry.setUser({ id: expectedUserId });
+    Sentry.setContext("upload", {
+      // Without the query, which holds the URL's token.
+      path: URL.canParse(signedUrl) ? new URL(signedUrl).pathname : undefined,
+      etag: expectedEtag,
+      mimeType,
+      bytes: expectedContentLength,
+      location: declaredLocation,
+    });
 
     // ----- Layer 2: SSRF defense, two-step -----
     //
