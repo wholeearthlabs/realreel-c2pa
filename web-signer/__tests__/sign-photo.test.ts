@@ -22,7 +22,7 @@ let capture: Buffer;
 beforeAll(async () => {
   tsa = await startTsa();
   deps = await testDeps([tsa.url]);
-  capture = await makeCapture(deps.key);
+  capture = await makeCapture();
 });
 afterAll(() => tsa.server.close());
 
@@ -116,8 +116,15 @@ describe("signPhoto", () => {
     });
   });
 
+  it("is refused by the verifier when it is posted with less location than it carries", async () => {
+    const signed = await signPhoto(request(capture, { location: "precise" }), deps);
+    await expect(verifyUpload(signed.jpeg, "none", deps)).rejects.toMatchObject({
+      code: "LOCATION_PRIVACY_VIOLATION",
+    });
+  });
+
   it("redacts the capture itself when an offline capture was timestamped later", async () => {
-    const drained = await drain(deps.key, capture, tsa.url);
+    const drained = await drain(capture, tsa.url);
     const signed = await signPhoto(request(drained), deps);
     await verifyUpload(signed.jpeg, "none", deps);
 
@@ -135,7 +142,7 @@ describe("signPhoto", () => {
       "exif:GPSLongitude": "74,2.6700W",
     };
     const extraAssertions = [{ label: "c2pa.metadata", data }];
-    const repeated = await makeCapture(deps.key, { extraAssertions });
+    const repeated = await makeCapture({ extraAssertions });
     const signed = await signPhoto(request(repeated), deps);
     await verifyUpload(signed.jpeg, "none", deps);
     const { store } = await readUpload(signed.jpeg);
@@ -143,7 +150,7 @@ describe("signPhoto", () => {
   });
 
   it("refuses a file whose bytes changed, before or after a later timestamp", async () => {
-    for (const file of [capture, await drain(deps.key, capture, tsa.url)]) {
+    for (const file of [capture, await drain(capture, tsa.url)]) {
       const altered = Buffer.from(file);
       altered[altered.length - 1000]! ^= 0xff;
       await expect(signPhoto(request(altered), deps)).rejects.toMatchObject({ code: "EDITED" });
@@ -166,8 +173,15 @@ describe("signPhoto", () => {
     });
   });
 
+  it("refuses a capture signed with its own certificate", async () => {
+    const selfMade = await makeCapture({ key: deps.key });
+    await expect(signPhoto(request(selfMade), deps)).rejects.toMatchObject({
+      code: "ISSUER_NOT_TRUSTED",
+    });
+  });
+
   it("refuses to sign without the location the person chose", async () => {
-    const bare = await makeCapture(deps.key, { gps: false });
+    const bare = await makeCapture({ gps: false });
     await expect(signPhoto(request(bare, { location: "general" }), deps)).rejects.toMatchObject({
       code: "LOCATION_UNREADABLE",
     });

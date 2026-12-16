@@ -48,6 +48,9 @@ export const pixelOriginal = () =>
 
 const certs = mkdtempSync(join(tmpdir(), "web-signer-certs-"));
 execFileSync(here("../scripts/make-test-certs.sh"), [certs]);
+const signingKey = (prefix: string) =>
+  loadPemSigningKey(join(certs, `${prefix}chain.pem`), join(certs, `${prefix}key.pem`));
+const deviceKey = await signingKey("device-");
 
 /** What the service runs with, its own test root trusted beside the real ones. */
 export async function testDeps(timestampAuthorities: SignerDeps["timestampAuthorities"]): Promise<SignerDeps> {
@@ -59,7 +62,7 @@ export async function testDeps(timestampAuthorities: SignerDeps["timestampAuthor
       trustAnchorsBundle: `${trustConfig.trustAnchorsBundle}\n${root}`,
     },
     networkRevocation: false,
-    key: await loadPemSigningKey(join(certs, "chain.pem"), join(certs, "key.pem")),
+    key: await signingKey(""),
     geocodingApiKey: undefined,
     version: "0.0.0",
     timestampAuthorities,
@@ -108,13 +111,13 @@ ess_cert_id_alg = sha256
 // A public landmark.
 const LANDMARK = { latitude: 40.6892, longitude: -74.0445 };
 
+/** Signs as an enrolled device unless given another key. */
 async function sign(
-  key: SigningKey,
   manifest: object,
   intent: Parameters<Builder["setIntent"]>[0],
   input: Buffer,
   builderSettings: object,
-  tsaUrl?: string,
+  { tsaUrl, key = deviceKey }: { tsaUrl?: string; key?: SigningKey } = {},
 ): Promise<Buffer> {
   const settings = {
     trust: { trustConfig: C2PA_SIGNING_EKU_CONFIG },
@@ -150,10 +153,11 @@ export function quadrants(width: number, height: number): Promise<Buffer> {
 }
 
 /** An in-app RealReel capture with GPS in its EXIF and its signed metadata. */
-export async function makeCapture(
-  key: SigningKey,
-  { gps = true, extraAssertions = [] as object[] } = {},
-): Promise<Buffer> {
+export async function makeCapture({
+  gps = true,
+  extraAssertions = [],
+  key,
+}: { gps?: boolean; extraAssertions?: object[]; key?: SigningKey } = {}): Promise<Buffer> {
   const { GPSHelper, GPSIFD, ImageIFD, ExifIFD } = piexif;
   const exif = piexif.dump({
     "0th": { [ImageIFD.Make]: "Google", [ImageIFD.Model]: "Pixel 10", [ImageIFD.Orientation]: 1 },
@@ -169,7 +173,6 @@ export async function makeCapture(
   });
   const jpeg = piexif.insert(exif, (await quadrants(1600, 1200)).toString("latin1"));
   return sign(
-    key,
     {
       format: "image/jpeg",
       assertions: [
@@ -190,13 +193,13 @@ export async function makeCapture(
     { create: "http://cv.iptc.org/newscodes/digitalsourcetype/digitalCapture" },
     Buffer.from(jpeg, "latin1"),
     { thumbnail: { enabled: true } },
+    { key },
   );
 }
 
 /** The same capture after the app timestamps it later: an Update Manifest on top. */
-export function drain(key: SigningKey, capture: Buffer, tsaUrl: string): Promise<Buffer> {
+export function drain(capture: Buffer, tsaUrl: string): Promise<Buffer> {
   return sign(
-    key,
     { format: "image/jpeg" },
     "update",
     capture,
@@ -204,7 +207,7 @@ export function drain(key: SigningKey, capture: Buffer, tsaUrl: string): Promise
       thumbnail: { enabled: false },
       autoTimestampAssertion: { enabled: true, skipExisting: false, fetchScope: "parent" },
     },
-    tsaUrl,
+    { tsaUrl },
   );
 }
 
@@ -222,8 +225,8 @@ export function verifyUpload(
   const day = 24 * 60 * 60 * 1000;
   const row = {
     key_id: "web",
-    user_id: "web",
-    platform: "ios",
+    user_id: null,
+    platform: "web",
     revoked_at: null,
     public_key: null,
     issued_at: new Date(Date.now() - day),
@@ -232,9 +235,9 @@ export function verifyUpload(
   return verify({
     assetBytes: jpeg,
     mimeType: "image/jpeg",
-    expectedUserId: "web",
+    expectedUserId: "user",
     declaredLocation,
     trustConfig,
-    datastore: { lookup: async () => row, burn: async () => {}, ping: async () => {} } as never,
+    datastore: { lookup: async () => row, burnWebUpload: async () => {} } as never,
   });
 }

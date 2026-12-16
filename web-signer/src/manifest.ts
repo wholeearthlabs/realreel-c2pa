@@ -3,7 +3,11 @@
 // device attestation, no uploading-device fields, and `org.realreel.web_upload`.
 
 import type { Manifest } from "@contentauth/c2pa-types";
-import { METADATA_ASSERTION_LABEL, type LocationLevel } from "@realreel/c2pa-trust-core";
+import {
+  METADATA_ASSERTION_LABEL,
+  WEB_UPLOAD_LABEL,
+  type LocationLevel,
+} from "@realreel/c2pa-trust-core";
 import {
   orientationAction,
   selectRedactParentAssertionLabels,
@@ -16,7 +20,6 @@ import { JPEG_QUALITY, type PhotoEdits, type ProcessedPhoto } from "./photo.js";
 
 const APP_NAME = "RealReel";
 const C2PA_SPEC_VERSION = "2.4.0";
-export const WEB_UPLOAD_LABEL = "org.realreel.web_upload";
 
 export interface UploadDetails {
   title: string;
