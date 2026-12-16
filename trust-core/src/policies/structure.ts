@@ -149,6 +149,10 @@ export function requireFreshCapture(
 export const APP_ATTEST_LABEL = "org.realreel.app_attest";
 export const PLAY_INTEGRITY_LABEL = "org.realreel.play_integrity";
 
+/** The web-signer's counterpart: `{ challenge }`, the single-use challenge the
+ * verifier burns when an upload made on the website is posted. */
+export const WEB_UPLOAD_LABEL = "org.realreel.web_upload";
+
 /** Assertion label for a post-hoc RFC 3161 timestamp carried by an Update
  * Manifest (C2PA §11.2 / §10.3.2.5.4): a `HashMap<manifest_urn, token>` keyed
  * by the manifest whose COSE signature each token stamps.

@@ -6,6 +6,7 @@
 //
 // Included (in order):
 //   - verifier/trust-sources/realreel/realreel-c2pa-root.pem (realreel)
+//   - verifier/trust-sources/realreel/realreel-c2pa-root.pem (realreel-web)
 //   - verifier/trust-sources/pixel/root.pem (pixel)
 //   - verifier/trust-sources/proofmode/root.pem (proofmode)
 //   - verifier/trust-sources/c2pa-tsa/c2pa-tsa-trust-list.pem (c2pa-tsa-list)
