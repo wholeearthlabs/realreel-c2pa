@@ -109,3 +109,6 @@ development CA) and `REALREEL_INTERMEDIATE_CERT_PEM`, then:
 ```sh
 cd ca && deno run --allow-net --allow-env --allow-read issuer/main.ts
 ```
+
+[`issue-dev-web-leaf.ts`](../scripts/issue-dev-web-leaf.ts) gets the web-signer's
+certificate from that development CA, with the same handler.
