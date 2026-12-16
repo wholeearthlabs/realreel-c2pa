@@ -268,7 +268,7 @@ sources:
     verification_profile: c2pa_standard
 `);
     await expect(loadTrustConfig(yamlPath)).rejects.toThrow(
-      /unknown verification_profile 'c2pa_standard'.*expected 'realreel' or 'wrap_parent_only'/,
+      /unknown verification_profile 'c2pa_standard'.*realreel, realreel_web, wrap_parent_only/,
     );
   });
 });

@@ -50,12 +50,10 @@ describe("client trust-anchors bundle lockstep (trust-core ↔ verifier pool)", 
     // apply the client_bundle filter — not a re-implementation of either.
     const trustConfig = await loadTrustConfig(PROD_YAML);
     const priv = privateIds();
-    const expected = [
-      ...trustConfig.sources.filter((s) => !priv.has(s.id)),
-      ...trustConfig.tsaRoots.filter((t) => !priv.has(t.id)),
-    ]
-      .map((e) => e.rootCertPem.trim())
-      .join("\n");
+    const included = [...trustConfig.sources, ...trustConfig.tsaRoots].filter(
+      (e) => !priv.has(e.id),
+    );
+    const expected = [...new Set(included.map((e) => e.rootCertPem.trim()))].join("\n");
     expect(CLIENT_TRUST_ANCHORS_PEM).toBe(expected);
   });
 

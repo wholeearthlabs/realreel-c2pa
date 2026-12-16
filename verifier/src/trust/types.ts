@@ -10,16 +10,18 @@
 // dispatcher read from the same authoritative list.
 
 // Verification profile = role this trust anchor plays at ingestion.
-//   "realreel"          — eligible to sign the ACTIVE (Stage 2) manifest.
-//                         The only profile the verifier dispatches at
-//                         ingestion (see verify.ts force-wrap gate).
+//   "realreel"          — eligible to sign a capture and the ACTIVE (Stage 2)
+//                         manifest, with a key enrolled on a device.
+//   "realreel_web"      — eligible to sign the ACTIVE manifest of an upload
+//                         made on the website, and nothing else: refused as a
+//                         capture and as a timestamp Update Manifest.
 //   "wrap_parent_only"  — trusted ONLY as a Stage 1 parent inside a
 //                         RealReel-wrapped upload (today: Pixel and ProofMode). Its
 //                         root sits in the c2pa-node trust bundle so
 //                         parent-chain validation succeeds, but a raw
 //                         single-stage upload chained to this root is
 //                         rejected at the force-wrap gate.
-export type VerificationProfile = "realreel" | "wrap_parent_only";
+export type VerificationProfile = "realreel" | "realreel_web" | "wrap_parent_only";
 
 /** Network revocation for the certificates a source signs with. A source
  * that declares it gets a capture accepted only on the responder's
@@ -96,8 +98,8 @@ export interface TrustConfig {
    *  ⚠️ RESIDUAL + MITIGATION: chain validation alone would accept a
    *  manifest chaining to a pooled TSA root (DigiCert, SSL.com) as readily
    *  as one chaining to a camera root. The POLICY layer scopes each
-   *  anchor's role — active manifest must resolve to a `realreel`-profile
-   *  source (force-wrap) and the capture to a capture-capable source
+   *  anchor's role — active manifest must resolve to a `realreel` or
+   *  `realreel_web` source (force-wrap) and the capture to a capture-capable source
    *  (enforceParentTrustSource); both keyed on an EXACT match of the leaf's
    *  organization (TRUSTED_ISSUERS), which a cert from another pooled CA
    *  meets only if that CA vetted an organization with exactly that legal

@@ -75,6 +75,9 @@ const inMemoryDatastore: VerifierDatastore = {
     // Single-use attestation nonce burn. No-op in the demo (lenient mode never
     // reaches a real burn for this sample, and there's no DB to write to).
   },
+  async burnWebUpload(): Promise<void> {
+    // Only reached by an upload the web-signer signed; the sample isn't one.
+  },
   async ping(): Promise<void> {
     // Readiness probe — trivially healthy.
   },

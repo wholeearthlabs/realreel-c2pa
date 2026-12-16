@@ -20,8 +20,10 @@
 #      verifier-specific policy fields below.
 #   3. Commit the root PEM at trust-sources/<id>/root.pem.
 #   4. Set verification_profile:
-#        - `realreel`         — eligible to sign Stage 2 (active manifest).
-#                               The only profile dispatched at ingestion.
+#        - `realreel`         — eligible to sign captures and Stage 2 (the
+#                               active manifest), with a device's key.
+#        - `realreel_web`     — eligible to sign Stage 2 only, as the
+#                               web-signer.
 #        - `wrap_parent_only` — trusted ONLY as a Stage 1 parent inside a
 #                               RealReel-wrapped upload. A raw single-stage
 #                               upload chained to this root is rejected at
@@ -37,7 +39,7 @@
 #      whose responder gave no answer is rejected
 #      (retryable). Leave the block out for sources revoked through the
 #      issued-certificates ledger (the RealReel hierarchy; the loader
-#      refuses it on a `realreel` profile).
+#      allows it only on `wrap_parent_only`).
 #   6. Regenerate the client's copy of this pool — `npm run
 #      codegen:trust-anchors` in trust-core/ — and commit the result
 #      (the app passes it to photo-attest so sign-time ingredient
@@ -78,6 +80,16 @@ sources:
       https://pki.realreel.xyz.
     root_cert: trust-sources/realreel/realreel-c2pa-root.pem
     verification_profile: realreel
+
+  - id: realreel-web
+    name: RealReel Web
+    description: |
+      Uploads made on the RealReel website and signed by the web-signer, a
+      server. It signs only Stage 2, around a capture from one of the cameras
+      here. Same hierarchy as `realreel`; its certificates are recorded in
+      the issued-certificates ledger, which is also how they are revoked.
+    root_cert: trust-sources/realreel/realreel-c2pa-root.pem
+    verification_profile: realreel_web
 
   - id: pixel
     name: Google Pixel

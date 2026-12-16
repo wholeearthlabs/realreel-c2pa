@@ -42,6 +42,7 @@ import {
   APP_ATTEST_LABEL,
   PLAY_INTEGRITY_LABEL,
   TIMESTAMP_ASSERTION_LABEL,
+  WEB_UPLOAD_LABEL,
 } from "@realreel/c2pa-trust-core";
 import { CONTROL_BYTES } from "./derive-metadata.js";
 
@@ -290,9 +291,10 @@ function isReVerificationOnly(label: string): boolean {
   // of bytes, from c2pa-rs's validation_results — see extractTsaByLabel). So
   // the ~8 KB token itself carries nothing a viewer needs and is dropped.
   if (label === TIMESTAMP_ASSERTION_LABEL) return true;
-  // Per-upload device-attestation envelopes; their nonce is burned at verify.
+  // Per-upload attestation envelopes; their nonce is burned at verify.
   if (label === PLAY_INTEGRITY_LABEL) return true;
   if (label === APP_ATTEST_LABEL) return true;
+  if (label === WEB_UPLOAD_LABEL) return true;
   return false;
 }
 

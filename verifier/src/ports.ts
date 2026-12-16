@@ -1,8 +1,9 @@
 // Datastore port interfaces for the verifier.
 //
-// The verifier needs exactly two things from a backing datastore:
+// The verifier needs three things from a backing datastore:
 //   1. Look up a signing key's revocation/enrollment row by leaf cert serial.
 //   2. Atomically burn a single-use attestation challenge (nonce).
+//   3. Atomically burn a web upload's single-use challenge.
 //
 // These ports express that contract independently of HOW it's stored.
 // `src/db.ts` provides the default `postgresAdapter` (Supabase / Postgres RPC),
@@ -10,7 +11,7 @@
 // datastore — a different SQL dialect, a key/value store, an HTTP service —
 // without touching the verification logic.
 //
-// Why ports, not a DI framework: the verifier's storage surface is two
+// Why ports, not a DI framework: the verifier's storage surface is three
 // functions. A port-interface + a default adapter is the right amount of
 // abstraction — it documents the integration seam and makes the storage
 // backend swappable, with no container, no decorators, no runtime wiring cost.
@@ -52,6 +53,17 @@ export interface NonceBurner {
 }
 
 /**
+ * Single-use challenge consumption for an upload signed by the web-signer.
+ *
+ * Resolves iff an unused `challenge` issued to `userId` exists and this call
+ * wins the race to mark it used. Failure is signalled as for NonceBurner, and
+ * another user's attempt must leave the challenge usable by its owner.
+ */
+export interface WebChallengeBurner {
+  burnWebUpload(challenge: string, userId: string): Promise<void>;
+}
+
+/**
  * Readiness probe — round-trips the datastore to assert it's reachable and
  * the revocation-lookup surface is healthy before the instance serves traffic.
  * Throws on any failure (the /healthz/ready handler maps a throw to 503).
@@ -68,4 +80,5 @@ export interface HealthCheck {
 export interface VerifierDatastore
   extends RevocationLookup,
     NonceBurner,
+    WebChallengeBurner,
     HealthCheck {}

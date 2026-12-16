@@ -29,9 +29,7 @@ function source(id: string): TrustSource {
     name: id,
     description: "",
     root_cert: `trust-sources/${id}/root.pem`,
-    verification_profile: id.startsWith("realreel")
-      ? "realreel"
-      : "wrap_parent_only",
+    verification_profile: id === "realreel" ? "realreel" : "wrap_parent_only",
     rootCertPem: "",
   };
 }
@@ -71,15 +69,16 @@ describe("identifyTrustSource — routing", () => {
     ).toBeNull();
   });
 
-  it("matches RealReel even with null common_name (the entry is unopinionated)", () => {
-    // The RealReel entry has no commonNameMatch — routes on issuer alone.
-    expect(
-      identifyTrustSource(
-        "Whole Earth Labs LLC",
-        null,
-        configWithLoaded("realreel", "pixel"),
-      ),
-    ).toBe("realreel");
+  it("tells the web-signer apart from devices, and routes no other RealReel CN", () => {
+    const loaded = configWithLoaded("realreel", "realreel-web");
+    for (const [cn, id] of [
+      ["RealReel Android", "realreel"],
+      ["RealReel Web", "realreel-web"],
+      ["RealReel", null],
+      [null, null],
+    ] as const) {
+      expect(identifyTrustSource("Whole Earth Labs LLC", cn, loaded), String(cn)).toBe(id);
+    }
   });
 
   it("matches Pixel only when issuer AND Pixel-Camera common_name both match", () => {
@@ -197,7 +196,7 @@ describe("identifyTrustSource — loaded-source filter", () => {
     expect(
       identifyTrustSource(
         "Whole Earth Labs LLC",
-        null,
+        "RealReel iOS",
         configWithLoaded(),
       ),
     ).toBeNull();
