@@ -4,8 +4,11 @@
 // Claim Signing CA key. The application backend's register-signing-key
 // function relays enrollment requests here; see README.md.
 //
-// Env: ISSUER_RELAY_SECRET (required) and PORT, plus everything the handler
-// reads, listed in README.md.
+// It also issues the web-signer's certificate (web_leaf.ts), which the
+// web-signer requests directly.
+//
+// Env: ISSUER_RELAY_SECRET (required) and PORT, plus everything the handlers
+// read, listed in README.md.
 
 import {
   androidMinAppVersionCodeFromEnv,
@@ -19,6 +22,7 @@ import { resolveLeafProfile } from "../_shared/attestation/pki.ts";
 import { loadKmsCredentials } from "../_shared/kms.ts";
 import { relayAuthorized } from "../../ocsp-leaf/relay-auth.ts";
 import { enforceRateLimit } from "./rate_limit.ts";
+import { googleKeys, handleWebLeaf, webLeafConfigFromEnv } from "./web_leaf.ts";
 
 const relaySecret = Deno.env.get("ISSUER_RELAY_SECRET") ?? "";
 // relayAuthorized() trims the expected value, so a whitespace-only secret would
@@ -45,6 +49,7 @@ resolveLeafProfile("ios", "AL1");
 resolveLeafProfile("android", "AL2");
 androidSigningCertDigestsFromEnv();
 androidMinAppVersionCodeFromEnv();
+const webLeafConfig = webLeafConfigFromEnv();
 
 // The production Claim Signing CA is baked into the image. A run against
 // another CA sets REALREEL_INTERMEDIATE_CERT_PEM. Either way the handler checks
@@ -70,6 +75,10 @@ Deno.serve({ port }, async (req) => {
   // Liveness only. Cloud Run's frontend answers /healthz itself.
   if (req.method === "GET" && pathname === "/health") {
     return new Response("ok");
+  }
+  // Authenticated by the web-signer's own identity, not the relay's secret.
+  if (webLeafConfig && pathname === "/web-leaf") {
+    return handleWebLeaf(req, webLeafConfig, { ...deps, googleKeys });
   }
   if (!relayAuthorized(req, relaySecret)) {
     return new Response("forbidden", { status: 403 });

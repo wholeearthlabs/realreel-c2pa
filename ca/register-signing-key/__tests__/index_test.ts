@@ -1369,7 +1369,10 @@ Deno.test(
 
 // ---------- leaf issuance wiring --------------------------------------
 
-import { assuranceLevelFor, leafValidityDays } from "../index.ts";
+import {
+  assuranceLevelFor,
+  leafValidityDays,
+} from "../../_shared/attestation/pki.ts";
 
 Deno.test("register-signing-key — iOS: issuance gets the AL1 profile + 180d", () =>
   withCplUuids(async () => {
