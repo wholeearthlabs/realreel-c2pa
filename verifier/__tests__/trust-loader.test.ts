@@ -105,6 +105,21 @@ sources:
     expect(config.loadedIds.has("realreel")).toBe(true);
   });
 
+  it.each([
+    ["realreel-web", "realreel"],
+    ["realreel", "realreel_web"],
+  ])("throws when '%s' is declared with the profile '%s'", async (id, profile) => {
+    const yamlPath = await writeYamlFixture(`
+sources:
+  - id: ${id}
+    name: RealReel
+    description: Test fixture.
+    root_cert: trust-sources/realreel/root.pem
+    verification_profile: ${profile}
+`);
+    await expect(loadTrustConfig(yamlPath)).rejects.toThrow(/upload-only/);
+  });
+
   it("loads tsa_roots into trustAnchorsBundle without requiring TRUSTED_ISSUERS membership", async () => {
     // TSA roots don't sign content — they sign timestamps over
     // signatures. They're trust-pool members but not content issuers,

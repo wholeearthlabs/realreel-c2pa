@@ -22,8 +22,10 @@ The [web-signer](../../web-signer) has no device to attest, so its certificate
 [`web_leaf.ts`](./web_leaf.ts). It calls the route directly with a Google-signed
 ID token of its service account. The answer is always a certificate for the one
 configured key: the newest one in the ledger, or a new one once that is past two
-thirds of its life. Revoking any certificate of the key ends issuance for it;
-configure a new key to resume.
+thirds of its life. To replace one early, set its `superseded_at`: it stays valid
+and the next request gets a new one. Revoking one retires the key: nothing more is
+issued for it, and `lookup_signing_key_revocation` should report all its
+certificates as revoked. Configure a new key to resume.
 
 ## Endpoints
 

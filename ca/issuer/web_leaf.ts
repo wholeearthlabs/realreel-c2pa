@@ -74,6 +74,7 @@ interface LedgerRow {
   issued_at: string;
   expires_at: string;
   revoked_at: string | null;
+  superseded_at: string | null;
 }
 
 /** POST { csrPem } → 200 { leafChainPEM }, leaf first. */
@@ -118,19 +119,22 @@ export async function handleWebLeaf(
     const supabase = deps.makeServiceRoleClient();
     const { data, error } = await supabase
       .from("issued_certificates")
-      .select("leaf_cert_pem, issued_at, expires_at, revoked_at")
+      .select(
+        "leaf_cert_pem, issued_at, expires_at, revoked_at, superseded_at",
+      )
       .eq("platform", "web")
       .eq("key_id", config.keyId)
       .order("expires_at", { ascending: false });
     if (error) throw new Error(`ledger read failed: ${error.message}`);
     const ledger = data as LedgerRow[];
 
-    // Revoking a web leaf retires its key: another leaf would undo it.
+    // Revoking a web leaf retires its key.
     if (ledger.some((row) => row.revoked_at !== null)) {
       console.error("[web-leaf] refused: a certificate of this key is revoked");
       return refuse(403, "Key revoked");
     }
-    const current = ledger[0];
+    // Marking a leaf superseded replaces it early and leaves it valid.
+    const current = ledger.find((row) => row.superseded_at === null);
     if (current && !renewalDue(current)) {
       return Response.json({ leafChainPEM: current.leaf_cert_pem });
     }
