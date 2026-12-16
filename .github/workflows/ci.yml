@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   node:
-    name: trust-core + verifier (Node)
+    name: trust-core + verifier + web-signer (Node)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -26,13 +26,13 @@ jobs:
         with:
           node-version: '24'
 
-      # Installs all npm workspaces (trust-core, verifier, native) from the
+      # Installs all npm workspaces (trust-core, verifier, web-signer, native) from the
       # root lockfile and links @realreel/c2pa-trust-core into the verifier.
       - name: Install dependencies
         run: npm ci
 
       # Type-aware ESLint. Small rule set by necessity — see eslint.config.mjs.
-      - name: trust-core + verifier — eslint
+      - name: trust-core + verifier + web-signer — eslint
         run: npm run lint:ts
 
       # The two emit configs exclude __tests__/ so it never reaches dist/ —
@@ -96,6 +96,10 @@ jobs:
         run: npm test --workspace verifier
         env:
           CRJSON_HARNESS_REQUIRED: "1"
+
+      # Builds the verifier first: web-signer runs its compiled capture checks.
+      - name: web-signer — tsc + vitest
+        run: npm run test:web-signer
 
   ca:
     name: ca edge functions (Deno)

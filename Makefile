@@ -2,11 +2,11 @@
 #
 # npm and Deno are the canonical interfaces; these targets just wrap them so
 # there's one entry point across the Node workspaces (trust-core, verifier,
-# native) and the Deno workspace (ca).
+# web-signer, native) and the Deno workspace (ca).
 
-.PHONY: test test-trust-core test-verifier test-ca lint lint-fix typecheck verify-trust-anchors verify-tsa-list verify-attestation-roots verifier-dev deploy-verifier rollback-verifier deploy-ocsp-leaf rollback-ocsp-leaf deploy-ca-issuer rollback-ca-issuer
+.PHONY: test test-trust-core test-verifier test-ca lint lint-fix typecheck verify-trust-anchors verify-tsa-list verify-attestation-roots verifier-dev web-signer-dev deploy-verifier rollback-verifier deploy-ocsp-leaf rollback-ocsp-leaf deploy-ca-issuer rollback-ca-issuer
 
-# Run every test suite (trust-core + verifier + ca).
+# Run every test suite.
 test:
 	npm test
 
@@ -19,7 +19,8 @@ test-verifier:
 test-ca:
 	npm run test:ca
 
-# Lint every workspace: the Deno services, the native bridge, trust-core, verifier.
+# Lint every workspace: the Deno services, the native bridge, trust-core, verifier,
+# web-signer.
 lint:
 	npm run lint
 
@@ -53,6 +54,20 @@ verifier-dev:
 		ASSET_STORAGE_HOST_REGEX="^http://(127\.0\.0\.1|localhost):54321/storage/v1/object/sign/" \
 		ASSET_STORAGE_HOST_ALLOWLIST="127.0.0.1:54321,localhost:54321" \
 		PORT=8787 \
+		npm run dev
+
+# Run the web-signer locally, signing with a throwaway certificate. The local
+# verifier accepts its uploads only with web-signer/dev-certs/root.pem trusted.
+web-signer-dev:
+	npm run build -w trust-core
+	npm run build -w verifier
+	test -f web-signer/dev-certs/chain.pem || npm run dev-certs -w web-signer
+	cd web-signer && \
+		WEB_SIGNER_SHARED_SECRET="dev-shared-secret-not-for-prod" \
+		ASSET_STORAGE_HOST_ALLOWLIST="127.0.0.1:54321,localhost:54321" \
+		SIGNING_CERT_CHAIN_PATH=dev-certs/chain.pem \
+		SIGNING_KEY_PATH=dev-certs/key.pem \
+		PORT=8790 \
 		npm run dev
 
 # Promote an already-published, attested image (GHCR) to Artifact Registry and
