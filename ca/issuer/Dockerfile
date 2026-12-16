@@ -17,7 +17,7 @@ COPY ca/_shared/attestation/android.ts \
      ca/_shared/attestation/roots.ts \
      ca/_shared/attestation/
 COPY ca/register-signing-key/index.ts ca/register-signing-key/
-COPY ca/issuer/main.ts ca/issuer/rate_limit.ts ca/issuer/
+COPY ca/issuer/main.ts ca/issuer/rate_limit.ts ca/issuer/web_leaf.ts ca/issuer/
 COPY ocsp-leaf/relay-auth.ts ocsp-leaf/
 COPY verifier/trust-sources/realreel/realreel-claim-signing-ca.pem \
      verifier/trust-sources/realreel/
@@ -27,6 +27,7 @@ WORKDIR /app/ca
 RUN deno install --frozen --entrypoint issuer/main.ts
 
 # Network is limited to the listener, the metadata server (KMS token), Cloud
-# KMS, Google's attestation revocation list, and the host in SUPABASE_URL.
+# KMS, Google's attestation revocation list and ID-token keys, and the host in
+# SUPABASE_URL.
 # --cached-only: nothing is fetched as code at runtime.
-CMD ["sh", "-c", "h=${SUPABASE_URL#*://}; exec deno run --cached-only --allow-env --allow-read=/app/verifier/trust-sources/realreel/realreel-claim-signing-ca.pem --allow-net=0.0.0.0:${PORT:-8080},metadata.google.internal,cloudkms.googleapis.com,android.googleapis.com,${h%%/*} issuer/main.ts"]
+CMD ["sh", "-c", "h=${SUPABASE_URL#*://}; exec deno run --cached-only --allow-env --allow-read=/app/verifier/trust-sources/realreel/realreel-claim-signing-ca.pem --allow-net=0.0.0.0:${PORT:-8080},metadata.google.internal,cloudkms.googleapis.com,android.googleapis.com,www.googleapis.com,${h%%/*} issuer/main.ts"]

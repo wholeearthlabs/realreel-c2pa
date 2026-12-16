@@ -17,12 +17,21 @@ signing power: this service repeats every check itself, including the JWT, the
 AAL2 gate, the rate limit, and the single-use challenge. The secret only keeps
 the internet from reaching the handler directly.
 
+The [web-signer](../../web-signer) has no device to attest, so its certificate
+(`CN=RealReel Web`, assurance level 1) comes from a route of its own,
+[`web_leaf.ts`](./web_leaf.ts). It calls the route directly with a Google-signed
+ID token of its service account. The answer is always a certificate for the one
+configured key: the newest one in the ledger, or a new one once that is past two
+thirds of its life. Revoking any certificate of the key ends issuance for it;
+configure a new key to resume.
+
 ## Endpoints
 
 | Route | Relay secret | Answer |
 |---|---|---|
 | `GET /health` | no | `200 ok` (liveness; Cloud Run's frontend answers `/healthz` itself) |
 | `GET /health/kms` | yes | `200 ready` once the runtime identity reaches KMS and the KMS key matches the intermediate; `503` otherwise. Signs nothing. |
+| `POST /web-leaf` | no, ID token for the audience `realreel-ca-issuer` | `{ leafChainPEM }` for a body of `{ csrPem }`. Only when configured. |
 | anything else | yes | `register-signing-key`, same responses as the edge function |
 
 ## Environment
@@ -39,6 +48,13 @@ Required:
 - `LEAF_CPL_RECORD_UUID_IOS`, `LEAF_CPL_RECORD_UUID_ANDROID`.
 - `ANDROID_APP_SIGNING_CERT_SHA256`.
 
+For the web-signer, all three or none:
+
+- `WEB_SIGNER_SERVICE_ACCOUNT_ID`: its service account's numeric unique ID.
+- `WEB_SIGNER_KEY_ID`: the base64 SHA-256 of its public key, as printed by
+  `openssl pkey -pubin -in key.pub.pem -outform DER | openssl dgst -sha256 -binary | base64`.
+- `LEAF_CPL_RECORD_UUID_WEB`.
+
 Optional, with defaults in code: `ANDROID_MIN_APP_VERSION_CODE`,
 `APPLE_TEAM_ID`, `APPLE_BUNDLE_ID`, `ANDROID_PACKAGE_NAME`, `LEAF_AIA_*`,
 `LEAF_SUBJECT_*_V2`. When moving issuance from the edge function, carry over
@@ -49,7 +65,8 @@ any of these it sets.
 Never set `GCP_KMS_SA_JSON` on Cloud Run.
 
 The database needs the RPCs the handler already calls, plus `check_rate_limit`
-(see [`rate_limit.ts`](./rate_limit.ts)).
+(see [`rate_limit.ts`](./rate_limit.ts)) and, for the web-signer,
+`record_web_certificate` and read access to `issued_certificates`.
 
 ## Deploy (Cloud Run)
 
