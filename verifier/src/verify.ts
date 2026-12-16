@@ -215,7 +215,7 @@ export function withOcspTimeout<T>(
 // source's: c2pa-rs asks whichever responder the cert itself names, and the
 // fetched answer doesn't say which one replied, so a wider list would let
 // one source's responder vouch for a cert claiming to be another source.
-async function readStoreWithOcsp(
+export async function readStoreWithOcsp(
   assetBytes: Buffer,
   mimeType: string,
   trustConfig: TrustConfig,

@@ -4,6 +4,16 @@
   "version": "0.15.0",
   "description": "RealReel C2PA verifier microservice. Validates the embedded C2PA manifest of each upload against a curated trust list and revocation state; runs synchronously inside the upload path via the verify-and-create-media edge function. Self-contained — imports nothing from the app codebase. Designed for future open-source extraction.",
   "type": "module",
+  "exports": {
+    "./original": {
+      "types": "./dist/original.d.ts",
+      "default": "./dist/original.js"
+    },
+    "./verify": {
+      "types": "./dist/verify.d.ts",
+      "default": "./dist/verify.js"
+    }
+  },
   "engines": {
     "node": ">=24"
   },
