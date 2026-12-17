@@ -1,13 +1,13 @@
-// Videos take longer than a caller can wait. `check-video` and `sign-video` add
-// a job to the queue and answer 202. The queue sends the job to `/jobs/…` as one
-// request, which stays open until the work is done and ends by writing one small
-// result file, which the caller polls for.
+// Work on a whole video takes longer than a caller can wait. `sign-video` and
+// `video-stills` add a job to the queue and answer 202. The queue sends the job
+// to `/jobs/…` as one request, which stays open until the work is done and ends
+// by writing one small result file, which the caller polls for.
 //
-//   check-video  { originalUrl, resultUrl, stillsUrl }
-//          → { hasGps, width, height, duration, stills }
-//   sign-video   { originalUrl, resultUrl, outputUrl, coverUrl, clip, rotation,
-//                  cover, location, challenge }
+//   sign-video    { originalUrl, resultUrl, outputUrl, coverUrl, clip, rotation,
+//                   cover, location, challenge }
 //          → { width, height, duration, locationLabel }
+//   video-stills  { originalUrl, resultUrl, stillsUrl }
+//          → { stills }
 //
 // The queue repeats a job that gets no 2xx answer and may send one twice. So a
 // refusal or an error is a result like any other, and only an instance that died
@@ -33,28 +33,28 @@ import {
   type StorageObject,
 } from "./storage.js";
 import type { AddTask } from "./tasks.js";
-import { checkVideo, signVideo, type VideoEdits, type VideoFile } from "./video.js";
+import { signVideo, videoStills, type VideoEdits, type VideoFile } from "./video.js";
 
 /** From when a job is added, waiting included. The browser gives up at 15 minutes. */
 const JOB_MS = 14 * 60_000;
 /** A video that has brought down this many instances isn't opened again. */
 const MAX_TRIES = 2;
 
-const CHECK_VIDEO = {
+const VIDEO_STILLS = {
   type: "object",
   required: ["originalUrl", "resultUrl", "stillsUrl"],
   additionalProperties: false,
   properties: {
     originalUrl: { type: "string" },
     resultUrl: { type: "string" },
-    stillsUrl: { type: ["string", "null"] },
+    stillsUrl: { type: "string" },
   },
 };
 
-interface CheckVideoBody {
+interface VideoStillsBody {
   originalUrl: string;
   resultUrl: string;
-  stillsUrl: string | null;
+  stillsUrl: string;
 }
 
 const SECONDS = { type: "number", minimum: 0 };
@@ -102,18 +102,16 @@ interface Job {
   work: (file: VideoFile, deps: SignerDeps, signal: AbortSignal) => Promise<object>;
 }
 
-function checkJob({ originalUrl, resultUrl, stillsUrl }: CheckVideoBody, config: Config): Job {
-  const stillsTo = stillsUrl === null ? null : parseStorageUrl(stillsUrl, "report", config);
+function stillsJob({ originalUrl, resultUrl, stillsUrl }: VideoStillsBody, config: Config): Job {
+  const stillsTo = parseStorageUrl(stillsUrl, "report", config);
   return {
     original: parseStorageUrl(originalUrl, "video", config),
     resultTo: parseStorageUrl(resultUrl, "report", config),
-    options: { stills: !!stillsTo },
+    options: { stills: stillsTo.path },
     work: async (file, deps, signal) => {
-      const checked = await checkVideo(file, !!stillsTo, deps, signal);
-      if (!stillsTo || !checked.stills) return { ...checked, stills: null };
-      const { sheet, ...stills } = checked.stills;
+      const { sheet, stills } = await videoStills(file, deps, signal);
       await storeOnce(stillsTo, sheet, "image/jpeg", signal);
-      return { ...checked, stills };
+      return { stills };
     },
   };
 }
@@ -146,8 +144,8 @@ type Body = Record<string, unknown>;
 
 /** `read` gets a body that fits `schema`, and throws on a URL that isn't allowed. */
 const ROUTES = {
-  "check-video": { schema: CHECK_VIDEO, read: checkJob as (body: object, config: Config) => Job },
   "sign-video": { schema: SIGN_VIDEO, read: signJob as (body: object, config: Config) => Job },
+  "video-stills": { schema: VIDEO_STILLS, read: stillsJob as (body: object, config: Config) => Job },
 };
 
 /** The routes that take a job, for the edge function. */

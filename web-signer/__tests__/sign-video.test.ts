@@ -5,13 +5,21 @@ import { join } from "node:path";
 import type { ManifestShape } from "@realreel/c2pa-trust-core";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { SignerDeps } from "../src/signer.js";
-import { checkVideo, signVideo, type SignVideoRequest, type VideoFile } from "../src/video.js";
+import {
+  checkOutline,
+  signVideo,
+  videoStills,
+  type SignVideoRequest,
+  type VideoFile,
+} from "../src/video.js";
 import { readVideoMetadata } from "../src/video-metadata.js";
 import {
   CHALLENGE,
   LANDMARK_ISO6709,
+  drain,
   makeVideoCapture,
   noDeadline,
+  outlineOf,
   readStore,
   startTranscoder,
   startTsa,
@@ -142,16 +150,35 @@ it("removes the exact location from a general post", async () => {
   expect(signed.mp4.includes("40.68")).toBe(false);
 });
 
-it("reads a video's size, length and location, and stills on request", async () => {
-  const checked = await checkVideo(capture, true, deps, noDeadline);
-  expect(checked).toMatchObject({ hasGps: true, width: 360, height: 640, stills: { count: 12 } });
-  expect(checked.duration).toBeCloseTo(3, 1);
-  expect(checked.stills!.sheet.subarray(0, 2).toString("hex")).toBe("ffd8");
+const check = (video: Buffer) =>
+  checkOutline({ buffer: outlineOf(video), mimeType: "video/quicktime" }, deps.trustConfig);
+
+it("checks a video by its outline", async () => {
+  const found = { hasGps: true, width: 360, height: 640, duration: expect.closeTo(3, 1) };
+  expect(outlineOf(bytes).length).toBeLessThan(bytes.length / 2);
+  expect(await check(bytes)).toEqual({ ok: true, ...found });
+  // Timestamped later, so the capture isn't the active manifest.
+  expect(await check(await drain(bytes, tsa.url, "video/quicktime"))).toEqual({ ok: true, ...found });
+
+  const { mp4 } = await signVideo(request(), deps, noDeadline);
+  expect(await check(mp4)).toMatchObject({ ok: false, reason: "EDITED" });
+  const unknownCamera = { ...deps.trustConfig, trustAnchorsBundle: "" };
+  expect(
+    await checkOutline({ buffer: outlineOf(bytes), mimeType: "video/quicktime" }, unknownCamera),
+  ).toMatchObject({ ok: false, reason: "UNTRUSTED_ISSUER" });
+});
+
+it("makes stills to trim by", async () => {
+  const { sheet, stills } = await videoStills(capture, deps, noDeadline);
+  expect(stills).toMatchObject({ count: 12 });
+  expect(sheet.subarray(0, 2).toString("hex")).toBe("ffd8");
 });
 
 it("refuses what it can't sign faithfully", async () => {
   const altered = Buffer.from(bytes);
   altered[altered.indexOf("mdat") + 2000]! ^= 0xff;
+  // The outline can't show this, so the whole file has to.
+  expect(await check(altered)).toMatchObject({ ok: true });
   const bare = save("bare.mov", await makeVideoCapture({ gps: false }));
   for (const [changes, code] of [
     [{ original: save("altered.mov", altered) }, "EDITED"],

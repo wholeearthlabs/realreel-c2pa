@@ -8,11 +8,12 @@ service then applies the person's edits and signs a manifest that wraps the
 original and declares each one. The [transcoder](../transcoder) makes the clip of
 a video.
 
-| Route                         | Does                                                   |
-| ----------------------------- | ------------------------------------------------------ |
-| `/check`, `/sign`             | Check a photo, and sign it                             |
-| `/check-video`, `/sign-video` | Queue the same for a video                             |
-| `/jobs/…`                     | Do the queued work and store the result as a JSON file |
+| Route                          | Does                                                   |
+| ------------------------------ | ------------------------------------------------------ |
+| `/check`, `/sign`              | Check a photo, and sign it                             |
+| `/check-outline`               | Check a video without its media data, before an upload |
+| `/sign-video`, `/video-stills` | Queue work on a whole video, which is checked again    |
+| `/jobs/…`                      | Do the queued work and store the result as a JSON file |
 
 Request shapes are in [`src/server.ts`](./src/server.ts) and
 [`src/video-jobs.ts`](./src/video-jobs.ts), settings in

@@ -49,15 +49,15 @@ export type Capture = Extract<CaptureGateResult, { ok: true }>;
 export async function acceptOriginal(
   asset: MediaAsset,
   trustConfig: TrustConfig,
-  networkRevocation: boolean,
+  { networkRevocation, outline }: { networkRevocation: boolean; outline?: boolean },
 ): Promise<Capture> {
-  const store = await readOriginalStore(asset, trustConfig).catch((e: unknown) => {
+  const store = await readOriginalStore(asset, trustConfig, outline).catch((e: unknown) => {
     throw new SignerError("MANIFEST_MALFORMED", String(e));
   });
   if (!store) throw new SignerError("NO_C2PA_MANIFEST", "the file has no C2PA manifest");
   const capture = evaluateCaptureForUpload(store);
   if (!capture.ok) throw new SignerError(capture.reason, capture.detail);
-  await enforceOriginal({ store, asset, trustConfig, networkRevocation });
+  await enforceOriginal({ store, asset, trustConfig, networkRevocation, outline });
   return capture;
 }
 
@@ -65,23 +65,32 @@ function acceptPhoto(original: Buffer, trustConfig: TrustConfig, networkRevocati
   if (sniffContainer(original) !== "jpeg") {
     throw new SignerError("UNSUPPORTED_MEDIA", "only JPEG photos are supported");
   }
-  return acceptOriginal({ buffer: original, mimeType: "image/jpeg" }, trustConfig, networkRevocation);
+  return acceptOriginal({ buffer: original, mimeType: "image/jpeg" }, trustConfig, { networkRevocation });
 }
 
-export type CheckResult =
-  | { ok: true; hasGps: boolean; width: number; height: number }
+export type CheckResult<T> =
+  | ({ ok: true; hasGps: boolean; width: number; height: number } & T)
   | { ok: false; reason: SignerErrorCode | VerifyErrorCode; detail: string | undefined };
 
-/** Offline: only `sign` asks a camera vendor about revocation. */
-export async function checkPhoto(original: Buffer, trustConfig: TrustConfig): Promise<CheckResult> {
+/** Runs a check, whose refusal is an answer like any other. Checks are offline:
+ * only signing asks a camera vendor about revocation. */
+export async function answerCheck<T extends object>(
+  check: () => Promise<Extract<CheckResult<T>, { ok: true }>>,
+): Promise<CheckResult<T>> {
   try {
-    await acceptPhoto(original, trustConfig, false);
-    const hasGps = readPhotoMetadata(original).coordinates !== null;
-    return { ok: true, hasGps, ...(await displayDimensions(original)) };
+    return await check();
   } catch (e) {
     if (!(e instanceof SignerError || e instanceof VerifyError)) throw e;
     return { ok: false, reason: e.code, detail: e.detail };
   }
+}
+
+export function checkPhoto(original: Buffer, trustConfig: TrustConfig): Promise<CheckResult<object>> {
+  return answerCheck(async () => {
+    await acceptPhoto(original, trustConfig, false);
+    const hasGps = readPhotoMetadata(original).coordinates !== null;
+    return { ok: true, hasGps, ...(await displayDimensions(original)) };
+  });
 }
 
 export interface SignPhotoRequest {

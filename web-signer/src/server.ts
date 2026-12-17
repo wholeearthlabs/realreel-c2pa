@@ -1,15 +1,17 @@
 // The service's routes, called only by RealReel edge functions.
 //
-//   check  { originalUrl }
+//   check          { originalUrl } a photo, or
+//   check-outline  { mimeType, outline } a video without its media data, in base64
 //          → { ok: true, hasGps, width, height } or { ok: false, reason, detail }
-//   sign   { originalUrl, outputUrl, rotation, mirrored, location, challenge }
+//            with a video's duration
+//   sign           { originalUrl, outputUrl, rotation, mirrored, location, challenge }
 //          → { outputPath, width, height, locationLabel }
 //
 // Errors are { errorCode, detail }: 400 for a bad request, 401, 422 for a photo
 // this service won't sign, 502 when storage fails, 503 when a camera vendor's
 // revocation service does, 500 otherwise.
 //
-// Video routes are in video-jobs.ts.
+// The routes that need the whole video are in video-jobs.ts.
 
 import { timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -27,6 +29,7 @@ import { checkPhoto, signPhoto, type SignerDeps } from "./signer.js";
 import { loadPemSigningKey } from "./signing-key.js";
 import { downloadOriginal, parseStorageUrl, uploadOutput, type StorageObject } from "./storage.js";
 import { cloudTasks, type AddTask } from "./tasks.js";
+import { checkOutline, type VideoFile } from "./video.js";
 import { acceptVideoJobs, runVideoJobs } from "./video-jobs.js";
 
 const CHECK_BODY = {
@@ -34,6 +37,18 @@ const CHECK_BODY = {
   required: ["originalUrl"],
   additionalProperties: false,
   properties: { originalUrl: { type: "string" } },
+};
+
+/** Room for several hours of video, whose outline grows by about 1 MB each ten minutes. */
+const MAX_OUTLINE_BODY_BYTES = 24 * 1024 * 1024;
+const OUTLINE_BODY = {
+  type: "object",
+  required: ["mimeType", "outline"],
+  additionalProperties: false,
+  properties: {
+    mimeType: { enum: ["video/mp4", "video/quicktime"] },
+    outline: { type: "string" },
+  },
 };
 
 const SIGN_BODY = {
@@ -70,7 +85,7 @@ export function buildServer(config: Config, deps: SignerDeps): FastifyInstance {
     const { sharedSecret } = config;
     if (!sharedSecret) throw new Error("no shared secret");
     requireSecret(fastify, sharedSecret);
-    addPhotoRoutes(fastify, config, deps);
+    addRoutes(fastify, config, deps);
     const toItself: AddTask = async (route, payload) => {
       const headers = { authorization: `Bearer ${sharedSecret}` };
       fastify
@@ -111,7 +126,8 @@ function requireSecret(fastify: FastifyInstance, secret: string): void {
   });
 }
 
-function addPhotoRoutes(fastify: FastifyInstance, config: Config, deps: SignerDeps): void {
+/** The routes answered at once. */
+function addRoutes(fastify: FastifyInstance, config: Config, deps: SignerDeps): void {
   async function receiveOriginal(original: StorageObject, options: object = {}): Promise<Buffer> {
     describeUpload(original, options);
     const bytes = await downloadOriginal(original, config.maxPhotoBytes);
@@ -126,6 +142,13 @@ function addPhotoRoutes(fastify: FastifyInstance, config: Config, deps: SignerDe
       const original = parseStorageUrl(req.body.originalUrl, "photo", config);
       return checkPhoto(await receiveOriginal(original), deps.trustConfig);
     },
+  );
+
+  fastify.post<{ Body: { mimeType: VideoFile["mimeType"]; outline: string } }>(
+    "/check-outline",
+    { schema: { body: OUTLINE_BODY }, bodyLimit: MAX_OUTLINE_BODY_BYTES },
+    async ({ body: { mimeType, outline } }) =>
+      checkOutline({ buffer: Buffer.from(outline, "base64"), mimeType }, deps.trustConfig),
   );
 
   fastify.post<{ Body: SignBody }>("/sign", { schema: { body: SIGN_BODY } }, async (req) => {

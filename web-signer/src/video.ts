@@ -1,6 +1,6 @@
-// What `check-video` and `sign-video` do with an original, which stays on disk
-// because it can be 5 GB. The checks and rules are the photo's (signer.ts);
-// FFmpeg's part is the transcoder's.
+// What is done with a video. The original stays on disk because it can be 5 GB.
+// The checks and rules are the photo's (signer.ts); FFmpeg's part is the
+// transcoder's.
 
 import { open } from "node:fs/promises";
 import type { LocationLevel } from "@realreel/c2pa-trust-core";
@@ -8,12 +8,18 @@ import {
   selectLocationLabelCoordinates,
   selectVideoLocation,
 } from "@realreel/c2pa-trust-core/upload";
-import { sniffContainer } from "@realreel/verifier/original";
+import { sniffContainer, type TrustConfig } from "@realreel/verifier/original";
 import { SignerError } from "./errors.js";
 import { buildUploadManifest, declareVideo } from "./manifest.js";
 import { placeLabel } from "./place-label.js";
 import { signManifest } from "./sign-manifest.js";
-import { acceptOriginal, type Capture, type SignerDeps } from "./signer.js";
+import {
+  acceptOriginal,
+  answerCheck,
+  type Capture,
+  type CheckResult,
+  type SignerDeps,
+} from "./signer.js";
 import { makeClip, makeStills, type Stills } from "./transcoder.js";
 import { COMMENT_KEY, LOCATION_KEY, readVideoMetadata } from "./video-metadata.js";
 
@@ -34,35 +40,34 @@ async function acceptVideo(
   if (sniffContainer(start) !== "isobmff") {
     throw new SignerError("UNSUPPORTED_MEDIA", "only MP4 and MOV videos are supported");
   }
-  return acceptOriginal({ path, mimeType }, trustConfig, networkRevocation);
+  return acceptOriginal({ path, mimeType }, trustConfig, { networkRevocation });
 }
 
-export interface CheckedVideo {
-  hasGps: boolean;
-  width: number;
-  height: number;
-  duration: number;
-  /** Made only on request, for a browser that can't play the video. */
-  stills: (Stills & { sheet: Buffer }) | null;
+/** Checks a video by its outline: the file without its media data. Finds all but a
+ * change to that data, which is why `signVideo` checks the whole file. */
+export function checkOutline(
+  outline: { buffer: Buffer; mimeType: VideoFile["mimeType"] },
+  trustConfig: TrustConfig,
+): Promise<CheckResult<{ duration: number }>> {
+  return answerCheck(async () => {
+    const capture = await acceptOriginal(outline, trustConfig, {
+      networkRevocation: false,
+      outline: true,
+    });
+    const { coordinates, width, height, duration } = await readVideoMetadata(outline.buffer);
+    const hasGps = (coordinates ?? capture.parentAssertionCoords) !== null;
+    return { ok: true, hasGps, width, height, duration };
+  });
 }
 
-/** Offline: only `signVideo` asks a camera vendor about revocation. */
-export async function checkVideo(
+/** Pictures to trim by, for a browser that can't play the video. */
+export async function videoStills(
   original: VideoFile,
-  withStills: boolean,
   deps: SignerDeps,
   signal: AbortSignal,
-): Promise<CheckedVideo> {
-  const capture = await acceptVideo(original, deps, false);
-  const { coordinates, width, height, duration } = await readVideoMetadata(original.path);
-  const made = withStills ? await makeStills(deps.transcoderUrl, original.path, signal) : null;
-  return {
-    hasGps: (coordinates ?? capture.parentAssertionCoords) !== null,
-    width,
-    height,
-    duration,
-    stills: made && { ...made.stills, sheet: made.sheet },
-  };
+): Promise<{ sheet: Buffer; stills: Stills }> {
+  await acceptVideo(original, deps, false);
+  return makeStills(deps.transcoderUrl, original.path, signal);
 }
 
 export interface VideoEdits {

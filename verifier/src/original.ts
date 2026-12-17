@@ -30,13 +30,19 @@ export { loadTrustConfig } from "./trust/loader.js";
 export type { TrustConfig } from "./trust/types.js";
 
 /** The original's manifest store, read offline. Null when the file carries no
- * manifest; throws on one that can't be parsed. */
+ * manifest; throws on one that can't be parsed. `outline`: a video sent without
+ * its media data, whose hard binding can't match, so that verdict is left out. */
 export async function readOriginalStore(
   asset: MediaAsset,
   trustConfig: TrustConfig,
+  outline = false,
 ): Promise<ManifestStoreShape | null> {
   const reader = await Reader.fromAsset(asset, buildVerifierSettings(trustConfig));
-  return reader ? (reader.json() as unknown as ManifestStoreShape) : null;
+  if (!reader) return null;
+  const store = reader.json() as unknown as ManifestStoreShape;
+  if (!outline) return store;
+  const ofBytes = ({ code }: { code: string }) => isBindingCode(code) && code.endsWith(".mismatch");
+  return { ...store, validation_status: store.validation_status?.filter((s) => !ofBytes(s)) };
 }
 
 /** Any expired certificate here is the capture's: no manifest is an upload's. */
@@ -48,15 +54,17 @@ function classifyCaptureStatus(store: ManifestStoreShape): void {
  * Throws VerifyError unless the file could be the parent of an accepted Stage 2,
  * its revocation denylist aside. `store` is readOriginalStore's result for the
  * same file. Same checks and order as verifyRealReel, except that the capture's
- * hard binding is judged live, since these are still the bytes it covers.
+ * hard binding is judged live, since these are still the bytes it covers. An
+ * `outline` passes without that, so the whole file must be checked before signing.
  */
 export async function enforceOriginal(args: {
   store: ManifestStoreShape;
   asset: MediaAsset;
   trustConfig: TrustConfig;
   networkRevocation: boolean;
+  outline?: boolean;
 }): Promise<void> {
-  const { store, asset, trustConfig, networkRevocation } = args;
+  const { store, asset, trustConfig, networkRevocation, outline = false } = args;
   enforceNoGenerativeAi(store);
   classifyCaptureStatus(store);
 
@@ -76,7 +84,7 @@ export async function enforceOriginal(args: {
   const matched = (store.validation_results?.activeManifest?.success ?? []).some(
     (e) => isBindingCode(e.code) && e.code.endsWith(".match"),
   );
-  if (!matched) {
+  if (!matched && !outline) {
     throw new VerifyError(
       VerifyErrorCode.PARENT_BINDING_FAILED,
       "the capture's hard binding was not verified against the file's bytes",
