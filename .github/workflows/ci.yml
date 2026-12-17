@@ -10,7 +10,8 @@ permissions:
 
 jobs:
   node:
-    name: trust-core + verifier + web-signer (Node)
+    # A required check on main, by this name.
+    name: trust-core + verifier (Node)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -26,13 +27,13 @@ jobs:
         with:
           node-version: '24'
 
-      # Installs all npm workspaces (trust-core, verifier, web-signer, native) from the
-      # root lockfile and links @realreel/c2pa-trust-core into the verifier.
+      # Installs all npm workspaces (trust-core, verifier, web-signer, transcoder,
+      # native) from the root lockfile and links @realreel/c2pa-trust-core into the verifier.
       - name: Install dependencies
         run: npm ci
 
       # Type-aware ESLint. Small rule set by necessity — see eslint.config.mjs.
-      - name: trust-core + verifier + web-signer — eslint
+      - name: trust-core + verifier + web-signer + transcoder — eslint
         run: npm run lint:ts
 
       # The two emit configs exclude __tests__/ so it never reaches dist/ —
@@ -65,11 +66,11 @@ jobs:
         run: npx tsc -p tsconfig.test.json --noEmit
         working-directory: verifier
 
-      # ffprobe (from ffmpeg) is a hard dependency of the verifier: it
+      # The transcoder runs ffmpeg, and ffprobe is a hard dependency of the verifier: it
       # byte-probes the technical metadata of video uploads (see
       # src/derive-metadata.ts), and derive-metadata.test.ts probes a real MP4
       # fixture. ubuntu-latest doesn't ship ffmpeg by default.
-      - name: Install ffmpeg (ffprobe)
+      - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
 
       # The crJSON conformance harness (verifier/src/harness/, tests in
@@ -97,7 +98,10 @@ jobs:
         env:
           CRJSON_HARNESS_REQUIRED: "1"
 
-      # Builds the verifier first: web-signer runs its compiled capture checks.
+      - name: transcoder — tsc + vitest
+        run: npm run test:transcoder
+
+      # Builds the verifier and the transcoder first: web-signer uses both.
       - name: web-signer — tsc + vitest
         run: npm run test:web-signer
 

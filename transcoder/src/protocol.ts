@@ -1,0 +1,53 @@
+// What the web-signer and this service send each other. Both routes take a
+// video as the request body.
+//
+//   POST /transcode  x-request: TranscodeRequest
+//                    → x-result: TranscodeResult, body: the MP4, then the JPEG
+//   POST /stills     → x-result: StillsResult, body: one JPEG of all the stills
+//
+// A refusal is 422 and any other failure 500, with the reason in x-result.
+// Requests travel in a header because a URL ends up in request logs, and the
+// tags can hold a location.
+
+export interface TranscodeRequest {
+  /** Seconds into the source. Null keeps all of it. */
+  clip: { start: number; end: number } | null;
+  /** Clockwise. */
+  rotation: 0 | 90 | 180 | 270;
+  /** The cover frame, in seconds into the source. */
+  cover: number;
+  /** When it was captured, ISO 8601. */
+  creationTime: string | null;
+  /** QuickTime metadata to write. Nothing is carried over from the source. */
+  tags: Record<string, string>;
+}
+
+export interface TranscodeResult {
+  width: number;
+  height: number;
+  /** Seconds. */
+  duration: number;
+  /** Whether the picture was scaled, not only turned. */
+  resized: boolean;
+  videoBytes: number;
+  coverBytes: number;
+}
+
+/** Stills at even steps from the first frame, left to right, top to bottom. */
+export interface StillsResult {
+  count: number;
+  columns: number;
+  rows: number;
+  /** Seconds between stills. */
+  step: number;
+}
+
+export interface Failure {
+  error: string;
+}
+
+export const encodeHeader = (value: object): string =>
+  Buffer.from(JSON.stringify(value)).toString("base64url");
+
+export const decodeHeader = <T>(value: unknown): T =>
+  JSON.parse(Buffer.from(String(value), "base64url").toString()) as T;
