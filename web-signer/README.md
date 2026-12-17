@@ -29,6 +29,12 @@ One image, two Cloud Run services, and a Cloud Tasks queue with
   disk at `TMPDIR` for the original and its clip. Deploy with
   `--no-allow-unauthenticated --invoker-iam-check --ingress=internal`.
 
+Both sign with a Cloud KMS key version (`SIGNING_KMS_KEY`, `EC_SIGN_P256_SHA256`)
+and get its certificate from the [CA issuer](../ca/issuer) (`SIGNING_CA_URL`), at
+startup and again to renew it. Their service account may sign with the key and
+read its public key, and has `roles/run.invoker` on the transcoder, which is
+deployed with `--no-allow-unauthenticated`.
+
 ## Run it
 
 ```bash

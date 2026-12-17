@@ -34,6 +34,9 @@ export interface SignerDeps {
   key: SigningKey;
   geocodingApiKey: string | undefined;
   transcoderUrl: string;
+  /** On Cloud Run, a Google ID token for each call to the transcoder, whose
+   * Cloud Run IAM check needs it. */
+  idToken?: (audience: string) => Promise<string>;
   /** Longest clip a video post may have, in seconds. */
   maxClipSeconds: number;
   /** This service's version, signed into the claim. */

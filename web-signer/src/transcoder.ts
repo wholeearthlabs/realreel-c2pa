@@ -13,23 +13,29 @@ import {
   type TranscodeResult,
 } from "@realreel/transcoder/protocol";
 import { SignerError } from "./errors.js";
+import type { SignerDeps } from "./signer.js";
+
+type Transcoder = Pick<SignerDeps, "transcoderUrl" | "idToken">;
 
 /** Above any clip that config.ts allows. */
 const MAX_RESPONSE_BYTES = 256 * 1024 * 1024;
 
 async function call<T>(
-  url: string,
+  { transcoderUrl: url, idToken }: Transcoder,
   path: string,
   video: string,
   signal: AbortSignal,
   request?: object,
 ): Promise<{ result: T; body: Buffer }> {
+  // Cloud Run takes the service's own URL as the audience.
+  const token = idToken && (await idToken(new URL(url).origin));
   const session = connect(url);
   try {
     const stream = session.request(
       {
         ":method": "POST",
         ":path": path,
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
         ...(request ? { "x-request": encodeHeader(request) } : {}),
       },
       { signal },
@@ -72,12 +78,12 @@ export interface Clip extends TranscodeResult {
 }
 
 export async function makeClip(
-  url: string,
+  transcoder: Transcoder,
   video: string,
   request: TranscodeRequest,
   signal: AbortSignal,
 ): Promise<Clip> {
-  const { result, body } = await call<TranscodeResult>(url, "/transcode", video, signal, request);
+  const { result, body } = await call<TranscodeResult>(transcoder, "/transcode", video, signal, request);
   assertWhole(body, result.videoBytes + result.coverBytes);
   return {
     ...result,
@@ -89,11 +95,11 @@ export async function makeClip(
 export type Stills = Omit<StillsResult, "sheetBytes">;
 
 export async function makeStills(
-  url: string,
+  transcoder: Transcoder,
   video: string,
   signal: AbortSignal,
 ): Promise<{ sheet: Buffer; stills: Stills }> {
-  const { result, body } = await call<StillsResult>(url, "/stills", video, signal);
+  const { result, body } = await call<StillsResult>(transcoder, "/stills", video, signal);
   const { sheetBytes, ...stills } = result;
   assertWhole(body, sheetBytes);
   return { sheet: body, stills };

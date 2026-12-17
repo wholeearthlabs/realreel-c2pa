@@ -5,7 +5,8 @@
 #
 #   scripts/make-test-certs.sh <dir>
 #     root.pem, ica.pem, chain.pem (leaf first), key.pem,
-#     device-chain.pem, device-key.pem, tsa.pem, tsa-key.pem
+#     device-chain.pem, device-key.pem, tsa.pem, tsa-key.pem,
+#     and ica-key.pem with ext.cnf for a stand-in CA
 set -eu
 
 dir="${1:?usage: make-test-certs.sh <dir>}"
@@ -63,5 +64,6 @@ issue tsa "RealReel Test TSA" tsa "$work/ica.pem" "$work/ica.key" "$dir/tsa-key.
 
 cat "$work/leaf.pem" "$work/ica.pem" > "$dir/chain.pem"
 cat "$work/device.pem" "$work/ica.pem" > "$dir/device-chain.pem"
-cp "$work/ica.pem" "$work/tsa.pem" "$dir"
-chmod 600 "$dir/key.pem" "$dir/device-key.pem" "$dir/tsa-key.pem"
+cp "$work/ica.pem" "$work/tsa.pem" "$work/ext.cnf" "$dir"
+cp "$work/ica.key" "$dir/ica-key.pem"
+chmod 600 "$dir/key.pem" "$dir/device-key.pem" "$dir/tsa-key.pem" "$dir/ica-key.pem"
