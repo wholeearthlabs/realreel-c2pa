@@ -29,12 +29,14 @@ See [What's inside](./README.md#whats-inside) for what each workspace is, and
 - Note any change that affects the trust model, the wire format, or a public
   interface.
 - If your change affects a **workspace package** (`@realreel/c2pa-trust-core`,
-  `@realreel/photo-attest`, or the private `@realreel/verifier`), include a
-  changeset: run `npx changeset`, pick the package(s) and bump, and commit the
-  generated `.changeset/*.md`. This drives each package's version + changelog;
-  the verifier's is maintained but never published (it ships as a container —
-  see [`RELEASING.md`](RELEASING.md)). `ca/` isn't a workspace and needs none,
-  and neither does a devDependency-only change, unless it alters what ships
+  `@realreel/photo-attest`, or the private `@realreel/verifier`,
+  `@realreel/web-signer` or `@realreel/transcoder`), include a changeset: run
+  `npx changeset`, pick the package(s) and bump, and commit the generated
+  `.changeset/*.md`. This drives each package's version + changelog; the
+  private packages' are maintained but never published (the verifier ships as a
+  container — see [`RELEASING.md`](RELEASING.md)). The Deno services (`ca/`,
+  `ocsp/`, `ocsp-leaf/`, `pki/`) aren't workspaces and need none, and neither
+  does a devDependency-only change, unless it alters what ships
   (e.g. a compiler bump that changes emitted output). Runtime dependency bumps
   do need one.
   

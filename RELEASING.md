@@ -1,13 +1,15 @@
 # Releasing
 
-All three workspace packages version through Changesets; what differs is the
-release output. Know which one you're cutting.
+Every npm workspace versions through Changesets; what differs is the release
+output. Know which one you're cutting.
 
 | Artifact | Dir | Type | Versioning | Release trigger | Output |
 | --- | --- | --- | --- | --- | --- |
 | `@realreel/c2pa-trust-core` | `trust-core/` | npm package | Changesets | merge the "Version Packages" PR | npm publish (OIDC provenance) |
 | `@realreel/photo-attest` | `native/` | npm package | Changesets | merge the "Version Packages" PR | npm publish (OIDC provenance) |
 | verifier | `verifier/` | container image | Changesets (private, no publish) | push `verifier-v<semver>` | GHCR image + SLSA provenance |
+| web-signer | `web-signer/` | Node service | Changesets (private, no publish) | — (not released yet) | — |
+| transcoder | `transcoder/` | Node service | Changesets (private, no publish) | — (not released yet) | — |
 | ocsp-leaf | `ocsp-leaf/` | container image | manual (`deno.json` `version`) | push `ocsp-leaf-v<semver>` | GHCR image + SLSA provenance |
 | ca-issuer | `ca/issuer/` | container image | the git tag only | push `ca-issuer-v<semver>` | GHCR image + SLSA provenance |
 | ca | `ca/` | Deno functions | — (not a workspace) | deploy-from-source | no versioned release |
