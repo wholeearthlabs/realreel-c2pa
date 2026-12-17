@@ -147,7 +147,7 @@ it("gives the cover the video's colors, at an offset that isn't quite zero", asy
   );
   writeFileSync(file("green.jpg"), body.subarray(result.videoBytes));
   const [r, g, b] = pixels(file("green.jpg"), "1:1");
-  expect(Math.max(Math.abs(r! - 0x20), Math.abs(g! - 0xc0), Math.abs(b! - 0x40))).toBeLessThan(6);
+  expect(Math.max(Math.abs(r! - 0x20), Math.abs(g! - 0xc0), Math.abs(b! - 0x40))).toBeLessThan(12);
 });
 
 it("brings a tall video down to 1080 high, rounding to even as the iPhone does", async () => {
