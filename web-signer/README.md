@@ -21,8 +21,8 @@ Request shapes are in [`src/server.ts`](./src/server.ts) and
 
 ## Deploy
 
-One image, two Cloud Run services, and a Cloud Tasks queue that tries a job at
-least three times:
+One image, two Cloud Run services, and a Cloud Tasks queue with
+`--max-attempts=5 --min-backoff=10s`:
 
 - `SIGNER_ROLE=main`: about 500 MB of memory per concurrent request.
 - `SIGNER_ROLE=video`: private, one request at a time, a 15 minute timeout, and a

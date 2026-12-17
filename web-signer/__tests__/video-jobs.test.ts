@@ -168,13 +168,13 @@ it("tells a refusal from a failure worth retrying", async () => {
 it("finishes a job that stopped partway, keeping the files it had stored", async () => {
   uploads.set(COVER, { body: Buffer.from("cover") });
   uploads.set(OUTPUT, { body: Buffer.from("video") });
-  expect((await runJob("sign-video", signBody(), { retries: 1 })).statusCode).toBe(200);
+  expect((await runJob("sign-video", signBody(), { retries: 3 })).statusCode).toBe(200);
   expect(result()).toMatchObject({ ok: true, width: 360 });
   expect(uploads.get(OUTPUT)!.body.toString()).toBe("video");
 });
 
-it("gives up without opening the video on the third try, or past the deadline", async () => {
-  for (const job of [{ retries: 2 }, { secondsLeft: 0 }]) {
+it("gives up without opening the video on the last try, or past the deadline", async () => {
+  for (const job of [{ retries: 4 }, { secondsLeft: 0 }]) {
     uploads.clear();
     expect((await runJob("sign-video", signBody(), job)).statusCode).toBe(200);
     expect(result()).toEqual({ ok: false, errorCode: "SIGNER_UNAVAILABLE", retryable: true });
