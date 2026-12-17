@@ -20,13 +20,16 @@ import { LOCATION_LEVELS, type LocationLevel } from "@realreel/c2pa-trust-core";
 import { loadTrustConfig, VerifyError } from "@realreel/verifier/original";
 import * as Sentry from "@sentry/node";
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
+import { fromCa, fromFile, holdCertificate } from "./certificate.js";
 import { loadConfig, type Config } from "./config.js";
 import { SignerError } from "./errors.js";
+import { metadataServer } from "./google.js";
+import { kmsKey } from "./kms.js";
 import { describeUpload, initObservability, reportRefusal } from "./observability.js";
 import type { PhotoEdits } from "./photo.js";
 import { CHALLENGE, ROTATION } from "./schemas.js";
 import { checkPhoto, signPhoto, type SignerDeps } from "./signer.js";
-import { loadPemSigningKey } from "./signing-key.js";
+import { pemKey, signingKey } from "./signing-key.js";
 import { downloadOriginal, parseStorageUrl, uploadOutput, type StorageObject } from "./storage.js";
 import { cloudTasks, type AddTask } from "./tasks.js";
 import { checkOutline, type VideoFile } from "./video.js";
@@ -92,7 +95,7 @@ export function buildServer(config: Config, deps: SignerDeps): FastifyInstance {
         .inject({ method: "POST", url: `/jobs/${route}`, headers, payload })
         .catch((e: unknown) => fastify.log.error(e));
     };
-    acceptVideoJobs(fastify, config, config.videoQueue ? cloudTasks(config.videoQueue) : toItself);
+    acceptVideoJobs(fastify, config, config.videoQueue ? cloudTasks(config.videoQueue, metadataServer()) : toItself);
   }
   if (config.role !== "main") runVideoJobs(fastify, config, deps);
 
@@ -184,12 +187,22 @@ async function main(): Promise<void> {
   const { version } = JSON.parse(
     readFileSync(new URL("../package.json", import.meta.url), "utf8"),
   ) as { version: string };
+  const google = metadataServer();
+  const { signingKey: keyAt, signingCertificate: certificateFrom } = config;
+  const key = "kmsKey" in keyAt ? await kmsKey(keyAt.kmsKey, google) : await pemKey(keyAt.path);
+  const certificate = holdCertificate(
+    "caUrl" in certificateFrom
+      ? fromCa(certificateFrom.caUrl, key, google)
+      : await fromFile(certificateFrom.path, key),
+    key,
+  );
   const fastify = buildServer(config, {
     trustConfig: await loadTrustConfig(config.trustSourcesPath, config),
     networkRevocation: config.networkRevocation,
-    key: await loadPemSigningKey(config.signingCertChainPath, config.signingKeyPath),
+    key: signingKey(key, certificate.chain),
     geocodingApiKey: config.geocodingApiKey,
     transcoderUrl: config.transcoderUrl,
+    idToken: config.isProduction ? google.idToken : undefined,
     maxClipSeconds: config.maxClipSeconds,
     version,
   });
@@ -198,9 +211,13 @@ async function main(): Promise<void> {
       role: config.role,
       networkRevocation: config.networkRevocation,
       placeLabels: !!config.geocodingApiKey,
+      key: "kmsKey" in keyAt ? "Cloud KMS" : "file",
+      certificate: "caUrl" in certificateFrom ? "CA issuer" : "file",
     },
     "web-signer configured",
   );
+  // Doesn't hold up startup: only signing needs it, and waits for it.
+  void certificate.refresh();
   await fastify.listen({ port: config.port, host: "0.0.0.0" });
 }
 

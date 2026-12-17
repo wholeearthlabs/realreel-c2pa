@@ -67,7 +67,7 @@ export async function videoStills(
   signal: AbortSignal,
 ): Promise<{ sheet: Buffer; stills: Stills }> {
   await acceptVideo(original, deps, false);
-  return makeStills(deps.transcoderUrl, original.path, signal);
+  return makeStills(deps, original.path, signal);
 }
 
 export interface VideoEdits {
@@ -136,7 +136,7 @@ export async function signGatedVideo(
       ...(plan.stripGPS ? {} : { [LOCATION_KEY]: source.locationText! }),
     },
   };
-  const clip = await makeClip(deps.transcoderUrl, original.path, request, signal);
+  const clip = await makeClip(deps, original.path, request, signal);
   // Read from the finished file: only it shows what was really kept.
   const kept = (await readVideoMetadata(clip.video)).names;
   if (plan.stripGPS && kept.has("location")) throw new Error("the clip still holds a location");

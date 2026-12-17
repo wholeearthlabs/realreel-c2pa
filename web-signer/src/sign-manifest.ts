@@ -38,10 +38,11 @@ export async function signManifest(
   request: SignRequest,
   authorities: readonly (string | undefined)[] = TIMESTAMP_AUTHORITIES,
 ): Promise<Buffer> {
+  const chainPem = await request.key.chain();
   const errors: Record<string, string> = {};
   for (const [tier, authority] of authorities.entries()) {
     try {
-      const signed = await signOnce(request, authority);
+      const signed = await signOnce(request, chainPem, authority);
       if (tier > 0) {
         Sentry.captureMessage("C2PA timestamp authority fallback engaged", {
           level: "warning",
@@ -52,7 +53,8 @@ export async function signManifest(
       }
       return signed;
     } catch (e) {
-      // Any failure moves on: the engine doesn't say which ones are the
+      if (e instanceof KeyFailure) throw e.cause;
+      // Any other failure moves on: the engine doesn't say which ones are the
       // authority's, and another kind fails the same way again.
       errors[authority ?? "none"] = e instanceof Error ? e.message : String(e);
     }
@@ -60,8 +62,12 @@ export async function signManifest(
   throw new Error(`signing failed at every timestamp authority: ${JSON.stringify(errors)}`);
 }
 
+/** The key failed, so no other timestamp authority would help. */
+class KeyFailure extends Error {}
+
 async function signOnce(
   { manifest, original, output, cover, trustAnchorsPem, key }: SignRequest,
+  chainPem: Buffer,
   timestampAuthority: string | undefined,
 ): Promise<Buffer> {
   const builder = await Builder.withJsonAsync(
@@ -75,18 +81,25 @@ async function signOnce(
     original.asset,
   );
   if (cover) await builder.addResource(COVER_RESOURCE, { buffer: cover, mimeType: "image/jpeg" });
+  let keyError: unknown;
   const signer = CallbackSigner.newSigner(
     {
       alg: "es256",
-      certs: [key.chainPem],
-      reserveSize: SIGNATURE_OVERHEAD_BYTES + key.chainPem.length,
+      certs: [chainPem],
+      reserveSize: SIGNATURE_OVERHEAD_BYTES + chainPem.length,
       tsaUrl: timestampAuthority,
       directCoseHandling: false,
     },
-    (data) => key.sign(data),
+    (data) =>
+      key.sign(data).catch((e: unknown) => {
+        keyError = e;
+        throw e;
+      }),
   );
   const destination: DestinationBufferAsset = { buffer: null };
-  await withTimeout(builder.signAsync(signer, output, destination));
+  await withTimeout(builder.signAsync(signer, output, destination)).catch((e: unknown) => {
+    throw keyError ? new KeyFailure("signing key failed", { cause: keyError }) : e;
+  });
   if (!destination.buffer) throw new Error("the engine returned no signed asset");
   return destination.buffer;
 }

@@ -2,8 +2,9 @@
 // captures signed under them, so the tests sign and timestamp with no network.
 
 import { execFileSync } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { createServer, type RequestListener, type Server } from "node:http";
+import { createServer, type IncomingMessage, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,9 +23,10 @@ import { verify, type VerifyResult } from "@realreel/verifier/verify";
 import piexif from "piexifjs";
 import sharp from "sharp";
 import { expect } from "vitest";
+import { fromFile } from "../src/certificate.js";
 import type { Config } from "../src/config.js";
 import type { SignerDeps } from "../src/signer.js";
-import { loadPemSigningKey, type SigningKey } from "../src/signing-key.js";
+import { pemKey, signingKey, type SigningKey } from "../src/signing-key.js";
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
@@ -43,8 +45,8 @@ export const testConfig: Config = {
   transcoderUrl: "http://127.0.0.1:9",
   trustSourcesPath: "",
   networkRevocation: false,
-  signingCertChainPath: "",
-  signingKeyPath: "",
+  signingKey: { path: "" },
+  signingCertificate: { path: "" },
   geocodingApiKey: undefined,
   sentryDsn: undefined,
 };
@@ -58,9 +60,11 @@ export const pixelOriginal = () =>
 
 const certs = mkdtempSync(join(tmpdir(), "web-signer-certs-"));
 execFileSync(here("../scripts/make-test-certs.sh"), [certs]);
-const signingKey = (prefix: string) =>
-  loadPemSigningKey(join(certs, `${prefix}chain.pem`), join(certs, `${prefix}key.pem`));
-const deviceKey = await signingKey("device-");
+async function fileKey(prefix: string): Promise<SigningKey> {
+  const key = await pemKey(join(certs, `${prefix}key.pem`));
+  return signingKey(key, await fromFile(join(certs, `${prefix}chain.pem`), key));
+}
+const deviceKey = await fileKey("device-");
 
 /** What the service runs with, its own test root trusted beside the real ones. */
 export async function testDeps(timestampAuthorities: SignerDeps["timestampAuthorities"]): Promise<SignerDeps> {
@@ -72,7 +76,7 @@ export async function testDeps(timestampAuthorities: SignerDeps["timestampAuthor
       trustAnchorsBundle: `${trustConfig.trustAnchorsBundle}\n${root}`,
     },
     networkRevocation: false,
-    key: await signingKey(""),
+    key: await fileKey(""),
     geocodingApiKey: undefined,
     transcoderUrl: testConfig.transcoderUrl,
     maxClipSeconds: testConfig.maxClipSeconds,
@@ -81,8 +85,12 @@ export async function testDeps(timestampAuthorities: SignerDeps["timestampAuthor
   };
 }
 
-export async function serve(handler: RequestListener): Promise<{ server: Server; url: string }> {
-  const server = createServer(handler);
+export async function serve(
+  handler: (...args: Parameters<RequestListener>) => unknown,
+): Promise<{ server: Server; url: string }> {
+  const server = createServer((req, res) => {
+    Promise.resolve(handler(req, res)).catch((e: unknown) => res.writeHead(500).end(String(e)));
+  });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
 }
@@ -127,6 +135,88 @@ ess_cert_id_alg = sha256
   });
 }
 
+const readBody = async (req: IncomingMessage): Promise<string> => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks).toString();
+};
+
+export const ACCESS_TOKEN = "access-token";
+export const idTokenFor = (audience: string) => `id-token-for-${audience}`;
+
+/** Google's metadata server, for an account whose tokens are plain strings. */
+export function startMetadataServer(): Promise<{ server: Server; url: string }> {
+  const base = "/computeMetadata/v1/instance/service-accounts/default/";
+  return serve((req, res) => {
+    const url = new URL(req.url!, "http://metadata");
+    if (req.headers["metadata-flavor"] !== "Google") res.writeHead(403).end();
+    else if (url.pathname === `${base}token`) res.end(JSON.stringify({ access_token: ACCESS_TOKEN }));
+    else if (url.pathname === `${base}identity`) res.end(idTokenFor(url.searchParams.get("audience")!));
+    else res.writeHead(404).end();
+  });
+}
+
+export const KMS_KEY = "projects/p/locations/l/keyRings/r/cryptoKeys/web-signer/cryptoKeyVersions/1";
+
+/** Cloud KMS with one P-256 key version. Counts its signatures, and can be told
+ * to return one from another key. */
+export async function startKms() {
+  const keyFile = (name: string) => {
+    const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    writeFileSync(join(certs, name), privateKey.export({ type: "pkcs8", format: "pem" }));
+    return { file: join(certs, name), publicPem: publicKey.export({ type: "spki", format: "pem" }) };
+  };
+  const [key, other] = [keyFile("kms-key.pem"), keyFile("kms-other-key.pem")];
+  const state = { signatures: 0, wrongKey: false };
+  const { server, url } = await serve(async (req, res) => {
+    if (req.headers.authorization !== `Bearer ${ACCESS_TOKEN}`) return void res.writeHead(401).end();
+    if (req.method === "GET" && req.url === `/v1/${KMS_KEY}/publicKey`) {
+      return void res.end(JSON.stringify({ pem: key.publicPem, algorithm: "EC_SIGN_P256_SHA256" }));
+    }
+    if (req.method !== "POST" || req.url !== `/v1/${KMS_KEY}:asymmetricSign`) return void res.writeHead(404).end();
+    const digest = Buffer.from(JSON.parse(await readBody(req)).digest.sha256, "base64");
+    // Signs the digest as given, as KMS does.
+    const inkey = state.wrongKey ? other.file : key.file;
+    const signature = execFileSync("openssl", ["pkeyutl", "-sign", "-inkey", inkey], { input: digest });
+    state.signatures++;
+    res.end(JSON.stringify({ signature: signature.toString("base64"), name: KMS_KEY }));
+  });
+  return { server, url: `${url}/v1`, state };
+}
+
+/** The CA issuer's /web-leaf, issuing from the test intermediate. Can be told to
+ * fail, or to answer with another chain. */
+export async function startCa() {
+  const file = (name: string) => join(certs, name);
+  const state = {
+    requests: [] as { authorization?: string }[],
+    days: 180,
+    down: false,
+    answer: undefined as string | undefined,
+  };
+  const { server, url } = await serve(async (req, res) => {
+    if (req.method !== "POST" || req.url !== "/web-leaf") return void res.writeHead(404).end();
+    state.requests.push({ authorization: req.headers.authorization });
+    const { csrPem } = JSON.parse(await readBody(req)) as { csrPem: string };
+    if (state.down) return void res.writeHead(500).end(JSON.stringify({ error: "Issuance failed" }));
+    writeFileSync(file("web-leaf.csr"), csrPem);
+    execFileSync("openssl", ["req", "-verify", "-noout", "-in", file("web-leaf.csr")], { stdio: "pipe" });
+    execFileSync(
+      "openssl",
+      ["x509", "-req", "-in", file("web-leaf.csr"), "-CA", file("ica.pem"), "-CAkey", file("ica-key.pem")]
+        .concat("-days", String(state.days), "-set_serial", `0x${Date.now().toString(16)}${state.requests.length}`)
+        .concat("-extfile", file("ext.cnf"), "-extensions", "leaf", "-out", file("web-leaf.pem")),
+      { stdio: "pipe" },
+    );
+    const leafChainPEM = state.answer ?? readFileSync(file("web-leaf.pem"), "utf8") + readFileSync(file("ica.pem"), "utf8");
+    res.end(JSON.stringify({ leafChainPEM }));
+  });
+  return { server, url, state };
+}
+
+/** The chain of the test device, for a key that isn't its own. */
+export const deviceChain = () => readFileSync(join(certs, "device-chain.pem"), "utf8");
+
 // A public landmark.
 const LANDMARK = { latitude: 40.6892, longitude: -74.0445 };
 export const LANDMARK_ISO6709 = "+40.6892-074.0445+010.000/";
@@ -150,7 +240,7 @@ async function sign(
   );
   builder.setIntent(intent);
   const signer = CallbackSigner.newSigner(
-    { alg: "es256", certs: [key.chainPem], reserveSize: 25_000, tsaUrl, directCoseHandling: false },
+    { alg: "es256", certs: [await key.chain()], reserveSize: 25_000, tsaUrl, directCoseHandling: false },
     (data) => key.sign(data),
   );
   const output: DestinationBufferAsset = { buffer: null };

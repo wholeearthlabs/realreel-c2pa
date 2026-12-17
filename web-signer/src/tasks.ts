@@ -3,27 +3,24 @@
 // requests, so this is what lets several videos run at once.
 
 import type { VideoQueue } from "./config.js";
+import type { GoogleIdentity } from "./google.js";
 
 /** Adds a job for `/jobs/<route>`. Resolves once it is queued, not done. */
 export type AddTask = (route: string, job: object) => Promise<void>;
 
 const TASKS_API = "https://cloudtasks.googleapis.com/v2";
-const TOKEN_URL =
-  "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token";
 const TIMEOUT_MS = 10_000;
 /** How long one attempt may take. Past a job's own deadline, so the job ends first. */
 const DISPATCH_DEADLINE = "900s";
 
-export function cloudTasks({ queue, signerUrl, caller }: VideoQueue): AddTask {
+export function cloudTasks({ queue, signerUrl, caller }: VideoQueue, google: GoogleIdentity): AddTask {
   return async (route, job) => {
-    const signal = AbortSignal.timeout(TIMEOUT_MS);
-    const token = await fetch(TOKEN_URL, { headers: { "Metadata-Flavor": "Google" }, signal });
-    if (!token.ok) throw new Error(`the metadata server returned ${token.status}`);
-    const { access_token } = (await token.json()) as { access_token: string };
-
     const response = await fetch(`${TASKS_API}/${queue}/tasks`, {
       method: "POST",
-      headers: { authorization: `Bearer ${access_token}`, "content-type": "application/json" },
+      headers: {
+        authorization: `Bearer ${await google.accessToken()}`,
+        "content-type": "application/json",
+      },
       body: JSON.stringify({
         task: {
           dispatchDeadline: DISPATCH_DEADLINE,
@@ -37,7 +34,7 @@ export function cloudTasks({ queue, signerUrl, caller }: VideoQueue): AddTask {
           },
         },
       }),
-      signal,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (!response.ok) {
       throw new Error(`Cloud Tasks returned ${response.status}: ${(await response.text()).slice(0, 500)}`);
