@@ -16,6 +16,7 @@ import {
   type DestinationBufferAsset,
 } from "@contentauth/c2pa-node";
 import type { ManifestStoreShape } from "@realreel/c2pa-trust-core";
+import { buildServer as buildTranscoder } from "@realreel/transcoder/server";
 import { C2PA_SIGNING_EKU_CONFIG, loadTrustConfig } from "@realreel/verifier/original";
 import { verify, type VerifyResult } from "@realreel/verifier/verify";
 import piexif from "piexifjs";
@@ -34,7 +35,10 @@ export const testConfig: Config = {
   isProduction: false,
   sharedSecret: "test-secret",
   assetStorageHostAllowlist: new Set(),
-  maxOriginalBytes: 10 * 1024 * 1024,
+  maxPhotoBytes: 10 * 1024 * 1024,
+  maxVideoBytes: 10 * 1024 * 1024,
+  maxClipSeconds: 60,
+  transcoderUrl: "http://127.0.0.1:9",
   trustSourcesPath: "",
   networkRevocation: false,
   signingCertChainPath: "",
@@ -65,6 +69,8 @@ export async function testDeps(timestampAuthorities: SignerDeps["timestampAuthor
     networkRevocation: false,
     key: await signingKey(""),
     geocodingApiKey: undefined,
+    transcoderUrl: testConfig.transcoderUrl,
+    maxClipSeconds: testConfig.maxClipSeconds,
     version: "0.0.0",
     timestampAuthorities,
   };
@@ -74,6 +80,13 @@ export async function serve(handler: RequestListener): Promise<{ server: Server;
   const server = createServer(handler);
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+}
+
+export async function startTranscoder(): Promise<{ close: () => void; url: string }> {
+  const server = buildTranscoder();
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const { port } = server.address() as AddressInfo;
+  return { close: () => void server.close(), url: `http://127.0.0.1:${port}` };
 }
 
 /** A timestamp authority under the test root. */
@@ -111,10 +124,11 @@ ess_cert_id_alg = sha256
 
 // A public landmark.
 const LANDMARK = { latitude: 40.6892, longitude: -74.0445 };
+export const LANDMARK_ISO6709 = "+40.6892-074.0445+010.000/";
 
 /** Signs as an enrolled device unless given another key. */
 async function sign(
-  manifest: object,
+  manifest: { format: string; assertions?: object[] },
   intent: Parameters<Builder["setIntent"]>[0],
   input: Buffer,
   builderSettings: object,
@@ -135,7 +149,7 @@ async function sign(
     (data) => key.sign(data),
   );
   const output: DestinationBufferAsset = { buffer: null };
-  await builder.signAsync(signer, { buffer: input, mimeType: "image/jpeg" }, output);
+  await builder.signAsync(signer, { buffer: input, mimeType: manifest.format }, output);
   return output.buffer!;
 }
 
@@ -198,6 +212,54 @@ export async function makeCapture({
   );
 }
 
+/** Three seconds of an in-app iPhone video: 360x640 as displayed, stored
+ * sideways, with the container metadata the app records. */
+export async function makeVideoCapture({ gps = true }: { gps?: boolean } = {}): Promise<Buffer> {
+  const flat = join(certs, "flat.mov");
+  const video = join(certs, "capture.mov");
+  const ffmpeg = (...args: string[]) => execFileSync("ffmpeg", ["-v", "error", "-y", ...args]);
+  ffmpeg(
+    ...["-f", "lavfi", "-i", "testsrc2=s=640x360:r=30", "-f", "lavfi", "-i", "sine", "-t", "3"],
+    ...["-pix_fmt", "yuv420p", "-c:a", "aac", flat],
+  );
+  const tags = {
+    "com.apple.quicktime.creationdate": "2026-12-17T08:44:58-0800",
+    "com.apple.quicktime.camera.lens_model": "iPhone",
+    "com.realreel.comment": '{"realreel":{"version":"0.0.0"}}',
+    ...(gps ? { "com.apple.quicktime.location.ISO6709": LANDMARK_ISO6709 } : {}),
+  };
+  ffmpeg(
+    ...["-display_rotation", "-90", "-i", flat, "-c", "copy", "-movflags", "use_metadata_tags"],
+    ...["-map_metadata", "-1", "-bitexact"],
+    ...Object.entries(tags).flatMap(([key, value]) => ["-metadata", `${key}=${value}`]),
+    video,
+  );
+  const coordinates = { "exif:GPSLatitude": 40.6892, "exif:GPSLongitude": -74.0445 };
+  return sign(
+    {
+      format: "video/quicktime",
+      assertions: [
+        {
+          label: "c2pa.metadata",
+          data: {
+            "@context": {
+              exif: "http://ns.adobe.com/exif/1.0/",
+              Iptc4xmpExt: "http://iptc.org/std/Iptc4xmpExt/2008-02-29/",
+              xmpDM: "http://ns.adobe.com/xmp/1.0/DynamicMedia/",
+            },
+            "xmpDM:duration": 3,
+            ...(gps ? { "Iptc4xmpExt:LocationCreated": [coordinates] } : {}),
+          },
+        },
+        { label: "org.realreel.capture", data: { capturerUuid: "test" } },
+      ],
+    },
+    { create: "http://cv.iptc.org/newscodes/digitalsourcetype/digitalCapture" },
+    readFileSync(video),
+    {},
+  );
+}
+
 /** The same capture after the app timestamps it later: an Update Manifest on top. */
 export function drain(capture: Buffer, tsaUrl: string): Promise<Buffer> {
   return sign(
@@ -212,17 +274,21 @@ export function drain(capture: Buffer, tsaUrl: string): Promise<Buffer> {
   );
 }
 
-export async function readStore(jpeg: Buffer): Promise<ManifestStoreShape> {
-  const reader = await Reader.fromAsset({ buffer: jpeg, mimeType: "image/jpeg" });
+export async function readStore(
+  bytes: Buffer,
+  mimeType = "image/jpeg",
+): Promise<ManifestStoreShape> {
+  const reader = await Reader.fromAsset({ buffer: bytes, mimeType });
   return reader!.json() as unknown as ManifestStoreShape;
 }
 
 /** The verifier's full verdict on an upload, with its database lookups stubbed.
  * An accepted upload must have used up its own challenge, for the user posting. */
 export async function verifyUpload(
-  jpeg: Buffer,
+  assetBytes: Buffer,
   declaredLocation: "none" | "general" | "precise",
   { trustConfig }: SignerDeps,
+  mimeType = "image/jpeg",
 ): Promise<VerifyResult> {
   const day = 24 * 60 * 60 * 1000;
   const row = {
@@ -237,8 +303,8 @@ export async function verifyUpload(
   const burned: string[][] = [];
   const burnWebUpload = async (...args: string[]) => void burned.push(args);
   const result = await verify({
-    assetBytes: jpeg,
-    mimeType: "image/jpeg",
+    assetBytes,
+    mimeType,
     expectedUserId: "user",
     declaredLocation,
     trustConfig,

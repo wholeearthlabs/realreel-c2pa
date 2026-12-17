@@ -2,9 +2,9 @@
 #
 # npm and Deno are the canonical interfaces; these targets just wrap them so
 # there's one entry point across the Node workspaces (trust-core, verifier,
-# web-signer, native) and the Deno workspace (ca).
+# web-signer, transcoder, native) and the Deno workspace (ca).
 
-.PHONY: test test-trust-core test-verifier test-ca lint lint-fix typecheck verify-trust-anchors verify-tsa-list verify-attestation-roots verifier-dev web-signer-dev deploy-verifier rollback-verifier deploy-ocsp-leaf rollback-ocsp-leaf deploy-ca-issuer rollback-ca-issuer
+.PHONY: test test-trust-core test-verifier test-ca lint lint-fix typecheck verify-trust-anchors verify-tsa-list verify-attestation-roots verifier-dev web-signer-dev transcoder-dev deploy-verifier rollback-verifier deploy-ocsp-leaf rollback-ocsp-leaf deploy-ca-issuer rollback-ca-issuer
 
 # Run every test suite.
 test:
@@ -20,7 +20,7 @@ test-ca:
 	npm run test:ca
 
 # Lint every workspace: the Deno services, the native bridge, trust-core, verifier,
-# web-signer.
+# web-signer, transcoder.
 lint:
 	npm run lint
 
@@ -58,17 +58,22 @@ verifier-dev:
 
 # Run the web-signer locally, signing with a throwaway certificate. The local
 # verifier accepts its uploads only with web-signer/dev-certs/root.pem trusted.
+# Videos need `make transcoder-dev` running too.
 web-signer-dev:
-	npm run build -w trust-core
-	npm run build -w verifier
+	npm run build -w trust-core -w verifier -w transcoder
 	test -f web-signer/dev-certs/chain.pem || npm run dev-certs -w web-signer
 	cd web-signer && \
 		WEB_SIGNER_SHARED_SECRET="dev-shared-secret-not-for-prod" \
 		ASSET_STORAGE_HOST_ALLOWLIST="127.0.0.1:54321,localhost:54321" \
 		SIGNING_CERT_CHAIN_PATH=dev-certs/chain.pem \
 		SIGNING_KEY_PATH=dev-certs/key.pem \
+		TRANSCODER_URL=http://127.0.0.1:8791 \
 		PORT=8790 \
 		npm run dev
+
+# Run the transcoder locally. Needs ffmpeg with libx264, libx265 and zscale.
+transcoder-dev:
+	cd transcoder && PORT=8791 npm run dev
 
 # Promote an already-published, attested image (GHCR) to Artifact Registry and
 # deploy it to Cloud Run. Image-only — env/secrets are preserved from the current

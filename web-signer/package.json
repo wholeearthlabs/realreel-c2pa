@@ -17,6 +17,7 @@
   "dependencies": {
     "@contentauth/c2pa-node": "0.9.12",
     "@realreel/c2pa-trust-core": "*",
+    "@realreel/transcoder": "*",
     "@realreel/verifier": "*",
     "@sentry/node": "^10.78.0",
     "fastify": "^5.12.8",

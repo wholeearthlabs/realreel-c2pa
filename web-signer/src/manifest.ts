@@ -1,6 +1,7 @@
 // The Stage 2 manifest, written to the same rules as the app's native modules
-// (native/ios/PhotoAttestModule.swift, buildUploadManifestJSON). Differences: no
-// device attestation, no uploading-device fields, and `org.realreel.web_upload`.
+// (native/ios/PhotoAttestModule.swift, buildUploadManifestJSON) and, for the
+// edits it lists, its uploadMedia.ts. Differences: no device attestation, no
+// uploading-device fields, and `org.realreel.web_upload`.
 
 import type { Manifest } from "@contentauth/c2pa-types";
 import {
@@ -20,45 +21,41 @@ import { JPEG_QUALITY, type PhotoEdits, type ProcessedPhoto } from "./photo.js";
 
 const APP_NAME = "RealReel";
 const C2PA_SPEC_VERSION = "2.4.0";
+/** Names the claim thumbnail of a video, the cover frame the person chose. */
+export const COVER_RESOURCE = "cover.jpg";
+
+type Capture = Extract<CaptureGateResult, { ok: true }>;
+
+/** What was made from the capture, as its manifest declares it. */
+export interface Declared {
+  format: "image/jpeg" | "video/mp4";
+  /** Actions for what was done to the picture, in order. */
+  edits: object[];
+  /** What the original carried and the output does not. */
+  removedMetadata: string[];
+  /** The output's own metadata. */
+  metadata: Record<string, unknown>;
+}
 
 export interface UploadDetails {
   title: string;
   version: string;
-  capture: Extract<CaptureGateResult, { ok: true }>;
-  edits: PhotoEdits;
-  photo: ProcessedPhoto;
+  capture: Capture;
+  declared: Declared;
   location: LocationLevel;
   locationLabel: string | null;
-  /** The capture's coordinates; signed only for a precise post. */
-  coordinates: GpsCoordinates | null;
   /** Single-use value the caller burns when the upload is posted. */
   challenge: string;
 }
 
 export function buildUploadManifest(upload: UploadDetails): Manifest {
-  const { capture, edits, photo, location, locationLabel, coordinates } = upload;
+  const { capture, declared, location, locationLabel } = upload;
 
-  const actions: object[] = [];
-  const orientation = orientationAction(
-    edits.rotation,
-    edits.mirrored,
-    stage2DigitalSourceType(capture.parentDigitalSourceType),
-  );
-  if (orientation) actions.push(orientation);
-  actions.push(
-    {
-      action: "c2pa.resized.proportional",
-      parameters: { "org.realreel.width": photo.width, "org.realreel.height": photo.height },
-    },
-    {
-      action: "c2pa.transcoded",
-      parameters: { "org.realreel.quality": JPEG_QUALITY, "org.realreel.format": "image/jpeg" },
-    },
-  );
-  if (photo.removedMetadata.length > 0) {
+  const actions = [...declared.edits];
+  if (declared.removedMetadata.length > 0) {
     actions.push({
       action: "c2pa.edited.metadata",
-      parameters: { "org.realreel.removed": photo.removedMetadata },
+      parameters: { "org.realreel.removed": declared.removedMetadata },
     });
   }
   // Aimed at the capture, beneath any timestamp Update Manifest.
@@ -80,7 +77,7 @@ export function buildUploadManifest(upload: UploadDetails): Manifest {
     { label: "c2pa.actions.v2", data: { actions, allActionsIncluded: true } },
     {
       label: METADATA_ASSERTION_LABEL,
-      data: metadataAssertion(photo, location === "precise" ? coordinates : null),
+      data: { "@context": METADATA_CONTEXT, ...declared.metadata },
     },
     ...(locationLabel ? [{ label: "org.realreel.upload", data: { locationLabel } }] : []),
     { label: WEB_UPLOAD_LABEL, data: { challenge: upload.challenge } },
@@ -91,11 +88,82 @@ export function buildUploadManifest(upload: UploadDetails): Manifest {
     claim_generator_info: [
       { name: APP_NAME, version: upload.version, specVersion: C2PA_SPEC_VERSION },
     ],
-    format: "image/jpeg",
+    format: declared.format,
     title: upload.title,
     assertions,
+    // The engine makes a photo's thumbnail itself.
+    ...(declared.format === "video/mp4"
+      ? { thumbnail: { format: "image/jpeg", identifier: COVER_RESOURCE } }
+      : {}),
     ...(redactions.length > 0 ? { redactions } : {}),
   } as unknown as Manifest;
+}
+
+const orientation = (capture: Capture, rotation: number, mirrored: boolean) =>
+  orientationAction(rotation, mirrored, stage2DigitalSourceType(capture.parentDigitalSourceType));
+
+const resized = ({ width, height }: { width: number; height: number }) => ({
+  action: "c2pa.resized.proportional",
+  parameters: { "org.realreel.width": width, "org.realreel.height": height },
+});
+
+/** `gps` is signed only for a precise post. */
+export function declarePhoto(
+  capture: Capture,
+  edits: PhotoEdits,
+  photo: ProcessedPhoto,
+  gps: GpsCoordinates | null,
+): Declared {
+  return {
+    format: "image/jpeg",
+    edits: [
+      orientation(capture, edits.rotation, edits.mirrored),
+      resized(photo),
+      {
+        action: "c2pa.transcoded",
+        parameters: { "org.realreel.quality": JPEG_QUALITY, "org.realreel.format": "image/jpeg" },
+      },
+    ].filter((edit) => edit !== null),
+    removedMetadata: photo.removedMetadata,
+    metadata: photoMetadata(photo, gps),
+  };
+}
+
+export function declareVideo(
+  capture: Capture,
+  /** Null when the clip is the whole video. */
+  trim: { start: number; end: number } | null,
+  rotation: number,
+  clip: { width: number; height: number; duration: number; resized: boolean },
+  creationTime: string | null,
+  removedMetadata: string[],
+  gps: GpsCoordinates | null,
+): Declared {
+  return {
+    format: "video/mp4",
+    edits: [
+      trim && {
+        action: "c2pa.trimmed",
+        digitalSourceType: stage2DigitalSourceType(capture.parentDigitalSourceType),
+        parameters: { "org.realreel.start": trim.start, "org.realreel.end": trim.end },
+      },
+      orientation(capture, rotation, false),
+      clip.resized ? resized(clip) : null,
+      { action: "c2pa.transcoded", parameters: { "org.realreel.format": "video/mp4" } },
+    ].filter((edit) => edit !== null),
+    removedMetadata,
+    metadata: {
+      ...(creationTime ? { "dc:date": creationTime } : {}),
+      "xmpDM:duration": clip.duration,
+      ...(gps
+        ? {
+            "Iptc4xmpExt:LocationCreated": [
+              { "exif:GPSLatitude": gps.latitude, "exif:GPSLongitude": gps.longitude },
+            ],
+          }
+        : {}),
+    },
+  };
 }
 
 // Each URI must match the engine's own list, or validators reject the claim.
@@ -110,7 +178,7 @@ const METADATA_CONTEXT = {
 
 /** Describes the output file, from the EXIF written into it. Only these fields:
  * c2pa.metadata allows a fixed list, and the app signs this subset of it. */
-function metadataAssertion(
+function photoMetadata(
   photo: ProcessedPhoto,
   gps: GpsCoordinates | null,
 ): Record<string, unknown> {
@@ -118,7 +186,6 @@ function metadataAssertion(
   const image: NonNullable<ExifDict["0th"]> = photo.exif?.["0th"] ?? {};
   const exif: NonNullable<ExifDict["Exif"]> = photo.exif?.Exif ?? {};
   const fields: Record<string, unknown> = {
-    "@context": METADATA_CONTEXT,
     "tiff:Make": text(image[ImageIFD.Make]),
     "tiff:Model": text(image[ImageIFD.Model]),
     "tiff:Software": text(image[ImageIFD.Software]),
