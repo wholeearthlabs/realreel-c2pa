@@ -22,6 +22,16 @@ it.each([
   expect(await placeLabel(AT, "key")).toBe(expected);
 });
 
+it("skips a result that names no place", async () => {
+  geocoderReturns({
+    results: [
+      { addressComponents: [component("8592VF86+2M", "plus_code")] },
+      { addressComponents: [component("Mariposa County", "administrative_area_level_2"), component("California", "administrative_area_level_1")] },
+    ],
+  });
+  expect(await placeLabel(AT, "key")).toBe("Mariposa County, California");
+});
+
 it("returns no label for an unnamed place, a failed lookup or no key", async () => {
   geocoderReturns({});
   expect(await placeLabel(AT, "key")).toBeNull();
