@@ -30,16 +30,18 @@ async function handle(req: Http2ServerRequest, res: Http2ServerResponse): Promis
 
     let result: object;
     let files: string[];
+    const sizes = () => Promise.all(files.map(async (f) => (await stat(f)).size));
     if (route === "POST /transcode") {
       const request = decodeHeader<TranscodeRequest>(req.headers["x-request"]);
       const made = await transcode(input, request, dir, gone.signal);
       files = [made.video, made.cover];
-      const [videoBytes, coverBytes] = await Promise.all(files.map(async (f) => (await stat(f)).size));
+      const [videoBytes, coverBytes] = await sizes();
       result = { ...made.result, videoBytes, coverBytes };
     } else {
       const made = await stills(input, dir, gone.signal);
       files = [made.sheet];
-      result = made.result;
+      const [sheetBytes] = await sizes();
+      result = { ...made.result, sheetBytes };
     }
     res.writeHead(200, { "x-result": encodeHeader(result) });
     for (const file of files) await pipeline(createReadStream(file), res, { end: false });

@@ -68,7 +68,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     maxPhotoBytes: whole("MAX_ORIGINAL_MIB", 50, 512) * MIB,
     // The C2PA engine refuses a file over 10 GB.
     maxVideoBytes: whole("MAX_VIDEO_MIB", 5 * 1024, 9 * 1024) * MIB,
-    maxClipSeconds: whole("MAX_CLIP_SECONDS", 60, 600),
+    // Five minutes is about 200 MB, and a signed clip is held in memory.
+    maxClipSeconds: whole("MAX_CLIP_SECONDS", 60, 300),
     transcoderUrl: require("TRANSCODER_URL"),
     trustSourcesPath:
       env.TRUST_SOURCES_PATH ??

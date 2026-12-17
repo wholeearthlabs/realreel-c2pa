@@ -15,7 +15,7 @@ import {
 import { SignerError } from "./errors.js";
 
 const TIMEOUT_MS = 14 * 60_000;
-/** Far above any clip this service makes. */
+/** Above any clip that config.ts allows. */
 const MAX_RESPONSE_BYTES = 256 * 1024 * 1024;
 
 async function call<T>(
@@ -60,6 +60,11 @@ async function call<T>(
   }
 }
 
+/** HTTP/2 reports a connection lost partway as an ordinary end. */
+function assertWhole(body: Buffer, bytes: number): void {
+  if (body.length !== bytes) throw new Error("the transcoder's answer was cut short");
+}
+
 export interface Clip extends TranscodeResult {
   video: Buffer;
   /** The frame the person chose, as a JPEG. */
@@ -68,9 +73,7 @@ export interface Clip extends TranscodeResult {
 
 export async function makeClip(url: string, video: string, request: TranscodeRequest): Promise<Clip> {
   const { result, body } = await call<TranscodeResult>(url, "/transcode", video, request);
-  if (body.length !== result.videoBytes + result.coverBytes) {
-    throw new Error("the transcoder's answer was cut short");
-  }
+  assertWhole(body, result.videoBytes + result.coverBytes);
   return {
     ...result,
     video: body.subarray(0, result.videoBytes),
@@ -78,10 +81,14 @@ export async function makeClip(url: string, video: string, request: TranscodeReq
   };
 }
 
+export type Stills = Omit<StillsResult, "sheetBytes">;
+
 export async function makeStills(
   url: string,
   video: string,
-): Promise<{ sheet: Buffer; stills: StillsResult }> {
+): Promise<{ sheet: Buffer; stills: Stills }> {
   const { result, body } = await call<StillsResult>(url, "/stills", video);
-  return { sheet: body, stills: result };
+  const { sheetBytes, ...stills } = result;
+  assertWhole(body, sheetBytes);
+  return { sheet: body, stills };
 }

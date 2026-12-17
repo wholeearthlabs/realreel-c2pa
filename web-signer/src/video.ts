@@ -9,13 +9,12 @@ import {
   selectVideoLocation,
 } from "@realreel/c2pa-trust-core/upload";
 import { sniffContainer } from "@realreel/verifier/original";
-import type { StillsResult } from "@realreel/transcoder/protocol";
 import { SignerError } from "./errors.js";
 import { buildUploadManifest, declareVideo } from "./manifest.js";
 import { placeLabel } from "./place-label.js";
 import { signManifest } from "./sign-manifest.js";
 import { acceptOriginal, type Capture, type SignerDeps } from "./signer.js";
-import { makeClip, makeStills } from "./transcoder.js";
+import { makeClip, makeStills, type Stills } from "./transcoder.js";
 import { COMMENT_KEY, LOCATION_KEY, readVideoMetadata } from "./video-metadata.js";
 
 export interface VideoFile {
@@ -44,7 +43,7 @@ export interface CheckedVideo {
   height: number;
   duration: number;
   /** Made only on request, for a browser that can't play the video. */
-  stills: (StillsResult & { sheet: Buffer }) | null;
+  stills: (Stills & { sheet: Buffer }) | null;
 }
 
 /** Offline: only `signVideo` asks a camera vendor about revocation. */

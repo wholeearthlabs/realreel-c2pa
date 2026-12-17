@@ -73,9 +73,12 @@ function probe(path: string) {
   return JSON.parse(json.toString()) as { streams: Record<string, any>[]; format: Record<string, any> };
 }
 
+const pixels = (path: string, size: string) =>
+  ffmpeg("-i", path, "-frames:v", "1", "-vf", `format=rgb24,scale=${size}:flags=area`, "-f", "rawvideo", "-pix_fmt", "rgb24", "-");
+
 /** The colors in the middle of each quadrant of a file's first frame. */
 function corners(path: string): string[] {
-  const rgb = ffmpeg("-i", path, "-frames:v", "1", "-vf", "format=rgb24,scale=2:2:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", "-");
+  const rgb = pixels(path, "2:2");
   const name = (r: number, g: number, b: number) =>
     ({ "100": "red", "010": "green", "001": "blue", "111": "white" })[
       [r, g, b].map((v) => (v > 160 ? 1 : 0)).join("")
@@ -112,6 +115,41 @@ it("trims, turns and scales a video, and takes the cover from it", async () => {
   expect(JSON.stringify(format.tags)).not.toContain("40.68");
 });
 
+it("leaves no sound from before the cut in the file", async () => {
+  // One key frame, so the cut falls far from it.
+  ffmpeg(
+    ...["-f", "lavfi", "-i", "testsrc2=s=320x240:r=30", "-f", "lavfi", "-i", "sine", "-t", "3"],
+    ...["-g", "90", "-pix_fmt", "yuv420p", "-c:a", "aac", file("long-gop.mp4")],
+  );
+  const { result, body } = await post<TranscodeResult>(
+    "/transcode",
+    readFileSync(file("long-gop.mp4")),
+    request({ clip: { start: 2, end: 3 }, cover: 2 }),
+  );
+  writeFileSync(file("cut.mp4"), body.subarray(0, result.videoBytes));
+  const sound = execFileSync("ffprobe", [
+    ...["-v", "error", "-ignore_editlist", "1", "-select_streams", "a", "-count_packets"],
+    ...["-show_entries", "stream=nb_read_packets,sample_rate", "-of", "json", file("cut.mp4")],
+  ]);
+  const [{ nb_read_packets, sample_rate }] = JSON.parse(sound.toString()).streams;
+  expect((nb_read_packets * 1024) / sample_rate).toBeLessThan(1.1);
+});
+
+it("gives the cover the video's colors, at an offset that isn't quite zero", async () => {
+  ffmpeg(
+    ...["-f", "lavfi", "-i", "color=0x20C040:s=320x240:r=30,scale=out_color_matrix=bt709"],
+    ...["-t", "1", "-pix_fmt", "yuv420p", "-colorspace", "bt709", file("green.mp4")],
+  );
+  const { result, body } = await post<TranscodeResult>(
+    "/transcode",
+    readFileSync(file("green.mp4")),
+    request({ clip: { start: 0.3, end: 0.9 }, cover: 0.1 + 0.2 }),
+  );
+  writeFileSync(file("green.jpg"), body.subarray(result.videoBytes));
+  const [r, g, b] = pixels(file("green.jpg"), "1:1");
+  expect(Math.max(Math.abs(r! - 0x20), Math.abs(g! - 0xc0), Math.abs(b! - 0x40))).toBeLessThan(6);
+});
+
 it("brings a tall video down to 1080 high, rounding to even as the iPhone does", async () => {
   const { result } = await post<TranscodeResult>("/transcode", readFileSync(file("source.mp4")), request());
   expect(result).toMatchObject({ width: 606, height: 1080, resized: true });
@@ -135,7 +173,10 @@ it("keeps HDR", async () => {
 
 it("makes one sheet of stills", async () => {
   const { result, body } = await post<StillsResult>("/stills", readFileSync(file("source.mp4")));
-  expect(result).toEqual({ count: 12, columns: 10, rows: 2, step: expect.closeTo(0.25, 2) });
+  expect(result).toEqual({
+    ...{ count: 12, columns: 10, rows: 2, step: expect.closeTo(0.25, 2) },
+    sheetBytes: body.length,
+  });
   writeFileSync(file("stills.jpg"), body);
   expect(probe(file("stills.jpg")).streams).toMatchObject([{ width: 2700, height: 960 }]);
 });

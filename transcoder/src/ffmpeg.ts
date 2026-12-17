@@ -21,15 +21,29 @@ const STILL_MAX_SIDE = 480;
 
 // The file comes from a stranger: one demuxer, the decoders phones need, local
 // files only, and no frame larger than 8K.
+const PICTURE_CODECS = ["h264", "hevc"];
 const UNTRUSTED_INPUT = [
   ...["-protocol_whitelist", "file"],
-  ...["-codec_whitelist", "h264,hevc,aac"],
+  ...["-codec_whitelist", [...PICTURE_CODECS, "aac"].join()],
   ...["-max_pixels", String(8192 * 4352)],
   ...["-f", "mov"],
 ];
 
 /** The video can't be turned into a post. The same file fails the same way. */
 export class UnsupportedVideo extends Error {}
+
+/** Leaves out the command line, which Node puts in its own error: the tags in it
+ * can hold a location. */
+class ToolFailure extends Error {
+  constructor(
+    name: string,
+    /** Null when it was killed or couldn't be started. */
+    readonly exitCode: number | null,
+    reason: string,
+  ) {
+    super(`${name}: ${reason}`);
+  }
+}
 
 async function tool(name: "ffmpeg" | "ffprobe", args: string[], signal: AbortSignal): Promise<string> {
   try {
@@ -41,15 +55,14 @@ async function tool(name: "ffmpeg" | "ffprobe", args: string[], signal: AbortSig
     });
     return stdout;
   } catch (e) {
-    const { code, stderr } = e as { code?: unknown; stderr?: string };
-    // A numeric code is the tool's own verdict on the file. Anything else
-    // (killed, not installed) is ours.
-    if (typeof code === "number") {
-      throw new UnsupportedVideo(`${name}: ${stderr?.trim().slice(-500)}`, { cause: e });
-    }
-    throw e;
+    const { code, killed, stderr } = e as { code?: unknown; killed?: boolean; stderr?: string };
+    if (typeof code === "number") throw new ToolFailure(name, code, stderr?.trim().slice(-500) ?? "");
+    throw new ToolFailure(name, null, killed ? "stopped" : String(code ?? "crashed"));
   }
 }
+
+/** FFmpeg doesn't read the exponent JavaScript writes very small numbers with. */
+const seconds = (value: number) => value.toFixed(6);
 
 interface Stream {
   index: number;
@@ -77,7 +90,10 @@ async function probe(path: string, signal: AbortSignal): Promise<Source> {
     "ffprobe",
     [...UNTRUSTED_INPUT, "-of", "json", "-show_streams", "-show_format", path],
     signal,
-  );
+  ).catch((e: ToolFailure) => {
+    // Its verdict on the file. A later step that fails is this service's fault.
+    throw e.exitCode === null ? e : new UnsupportedVideo(e.message);
+  });
   const { streams = [], format } = JSON.parse(out) as {
     streams?: Stream[];
     format?: { duration?: string };
@@ -86,6 +102,9 @@ async function probe(path: string, signal: AbortSignal): Promise<Source> {
   const duration = Number(format?.duration);
   if (!video?.width || !video.height || !(duration > 0)) {
     throw new UnsupportedVideo("no readable video track");
+  }
+  if (!PICTURE_CODECS.includes(video.codec_name ?? "")) {
+    throw new UnsupportedVideo(`the picture is ${video.codec_name}`);
   }
   // An iPhone can record a second, spatial track that browsers can't play.
   const sound = streams.filter((s) => s.codec_type === "audio");
@@ -115,22 +134,24 @@ const TO_SDR = [
   "tonemap=mobius:desat=0",
   "zscale=transfer=bt709:matrix=bt709",
 ];
+/** JPEG has its own color matrix, and nothing in the file to say otherwise. */
+const TO_JPEG = ["scale=out_color_matrix=bt601:out_range=pc", "format=yuvj420p"];
 
-/** The frame shown at `seconds`, or the first when there is none that late. */
+/** The frame shown at `time`, or the first when there is none that late. */
 async function extractFrame(
   source: Source,
-  seconds: number,
+  time: number,
   filters: string[],
   jpeg: string,
   signal: AbortSignal,
 ): Promise<void> {
-  for (const at of [seconds, 0]) {
+  for (const at of [time, 0]) {
     await tool(
       "ffmpeg",
       [
-        ...["-y", ...UNTRUSTED_INPUT, "-ss", String(at), "-i", source.path],
+        ...["-y", ...UNTRUSTED_INPUT, "-ss", seconds(at), "-i", source.path],
         ...["-map", `0:${source.video}`, "-frames:v", "1"],
-        ...["-vf", [...filters, ...(source.hdr ? TO_SDR : []), "format=yuvj420p"].join(",")],
+        ...["-vf", [...filters, ...(source.hdr ? TO_SDR : []), ...TO_JPEG].join(",")],
         ...["-map_metadata", "-1", "-q:v", "2", jpeg],
       ],
       signal,
@@ -163,9 +184,12 @@ export async function transcode(
     "ffmpeg",
     [
       ...["-y", ...UNTRUSTED_INPUT],
-      ...(clip ? ["-ss", String(start), "-t", String(clip.end - start)] : []),
+      ...(clip ? ["-ss", seconds(start), "-t", seconds(clip.end - start)] : []),
       ...["-i", input, "-map", `0:${source.video}`],
-      ...(source.audio === null ? [] : ["-map", `0:${source.audio}`, "-c:a", "copy"]),
+      // Without copypriorss, the file keeps sound from before the cut, hidden.
+      ...(source.audio === null
+        ? []
+        : ["-map", `0:${source.audio}`, "-c:a", "copy", "-copypriorss:a", "0"]),
       ...["-vf", [...TURNS[rotation], `scale=${width}:${height}`, "setsar=1"].join(",")],
       // Keeps each frame's own time: phones don't record at a constant rate.
       ...["-fps_mode", "vfr", "-enc_time_base", "-1"],
@@ -201,7 +225,7 @@ export async function stills(
   input: string,
   dir: string,
   signal: AbortSignal,
-): Promise<{ sheet: string; result: StillsResult }> {
+): Promise<{ sheet: string; result: Omit<StillsResult, "sheetBytes"> }> {
   const source = await probe(input, signal);
   // One a second for a minute of video.
   const count = Math.min(MAX_STILLS, Math.max(MIN_STILLS, Math.ceil(source.duration)));
