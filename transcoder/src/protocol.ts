@@ -40,6 +40,7 @@ export interface StillsResult {
   rows: number;
   /** Seconds between stills. */
   step: number;
+  sheetBytes: number;
 }
 
 export interface Failure {
