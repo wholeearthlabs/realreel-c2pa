@@ -14,7 +14,6 @@ import {
 } from "@realreel/transcoder/protocol";
 import { SignerError } from "./errors.js";
 
-const TIMEOUT_MS = 14 * 60_000;
 /** Above any clip that config.ts allows. */
 const MAX_RESPONSE_BYTES = 256 * 1024 * 1024;
 
@@ -22,6 +21,7 @@ async function call<T>(
   url: string,
   path: string,
   video: string,
+  signal: AbortSignal,
   request?: object,
 ): Promise<{ result: T; body: Buffer }> {
   const session = connect(url);
@@ -32,7 +32,7 @@ async function call<T>(
         ":path": path,
         ...(request ? { "x-request": encodeHeader(request) } : {}),
       },
-      { signal: AbortSignal.timeout(TIMEOUT_MS) },
+      { signal },
     );
     const headers = new Promise<IncomingHttpHeaders & { ":status"?: number }>((resolve, reject) => {
       stream.once("response", resolve);
@@ -71,8 +71,13 @@ export interface Clip extends TranscodeResult {
   cover: Buffer;
 }
 
-export async function makeClip(url: string, video: string, request: TranscodeRequest): Promise<Clip> {
-  const { result, body } = await call<TranscodeResult>(url, "/transcode", video, request);
+export async function makeClip(
+  url: string,
+  video: string,
+  request: TranscodeRequest,
+  signal: AbortSignal,
+): Promise<Clip> {
+  const { result, body } = await call<TranscodeResult>(url, "/transcode", video, signal, request);
   assertWhole(body, result.videoBytes + result.coverBytes);
   return {
     ...result,
@@ -86,8 +91,9 @@ export type Stills = Omit<StillsResult, "sheetBytes">;
 export async function makeStills(
   url: string,
   video: string,
+  signal: AbortSignal,
 ): Promise<{ sheet: Buffer; stills: Stills }> {
-  const { result, body } = await call<StillsResult>(url, "/stills", video);
+  const { result, body } = await call<StillsResult>(url, "/stills", video, signal);
   const { sheetBytes, ...stills } = result;
   assertWhole(body, sheetBytes);
   return { sheet: body, stills };
