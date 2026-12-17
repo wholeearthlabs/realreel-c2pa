@@ -31,12 +31,16 @@ export async function placeLabel(
     });
     if (!response.ok) throw new Error(`geocoder returned ${response.status}`);
     const { results } = (await response.json()) as GeocodeResponse;
-    const components = results?.[0]?.addressComponents ?? [];
-    const named = (type: string) => components.find((c) => c.types?.includes(type))?.longText;
-    const county = named("administrative_area_level_2");
-    const city = named("locality") ?? county;
-    const region = named("administrative_area_level_1") ?? county ?? named("country");
-    return [city, region].filter(Boolean).join(", ") || null;
+    // Away from roads the first result is often a plus code with no place name.
+    for (const { addressComponents: components = [] } of results ?? []) {
+      const named = (type: string) => components.find((c) => c.types?.includes(type))?.longText;
+      const county = named("administrative_area_level_2");
+      const city = named("locality") ?? county;
+      const region = named("administrative_area_level_1") ?? county ?? named("country");
+      const label = [city, region].filter(Boolean).join(", ");
+      if (label) return label;
+    }
+    return null;
   } catch (e) {
     Sentry.captureMessage("place_label_failed", {
       level: "warning",
