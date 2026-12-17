@@ -89,6 +89,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error("SIGNING_KMS_KEY must name a key version: projects/…/cryptoKeyVersions/<n>");
   }
   const [caUrl, chainPath] = either("SIGNING_CA_URL", "SIGNING_CERT_CHAIN_PATH");
+  /** For a service that gets our Google ID token. */
+  const tokenUrl = (name: string, url: string): string => {
+    if (isProduction && new URL(url).protocol !== "https:") {
+      throw new Error(`${name} must be an https URL in production`);
+    }
+    return url.replace(/\/+$/, "");
+  };
 
   const revocation = env.NETWORK_REVOCATION;
   if (revocation !== "true" && revocation !== "false" && (isProduction || revocation !== undefined)) {
@@ -114,13 +121,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     maxVideoBytes: whole("MAX_VIDEO_MIB", 5 * 1024, 9 * 1024) * MIB,
     // Five minutes is about 200 MB, and a signed clip is held in memory.
     maxClipSeconds: whole("MAX_CLIP_SECONDS", 60, 300),
-    transcoderUrl: role === "main" ? "" : require("TRANSCODER_URL"),
+    transcoderUrl: role === "main" ? "" : tokenUrl("TRANSCODER_URL", require("TRANSCODER_URL")),
     trustSourcesPath:
       env.TRUST_SOURCES_PATH ??
       fileURLToPath(new URL("../../verifier/trust-sources.yaml", import.meta.url)),
     networkRevocation: revocation === "true",
     signingKey: kmsKey ? { kmsKey } : { path: keyPath! },
-    signingCertificate: caUrl ? { caUrl: caUrl.replace(/\/+$/, "") } : { path: chainPath! },
+    signingCertificate: caUrl ? { caUrl: tokenUrl("SIGNING_CA_URL", caUrl) } : { path: chainPath! },
     geocodingApiKey: env.GEOCODING_API_KEY || undefined,
     sentryDsn: env.SENTRY_DSN || undefined,
   };
