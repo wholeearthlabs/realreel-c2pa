@@ -37,8 +37,9 @@ import { signVideo, videoStills, type VideoEdits, type VideoFile } from "./video
 
 /** From when a job is added, waiting included. The browser gives up at 15 minutes. */
 const JOB_MS = 14 * 60_000;
-/** A video that has brought down this many instances isn't opened again. */
-const MAX_TRIES = 2;
+/** The queue's last of five tries reports the failure and leaves the video alone,
+ * in case it is what stops the others. Google counts tries that never got here too. */
+const LAST_RETRY = 4;
 
 const VIDEO_STILLS = {
   type: "object",
@@ -193,8 +194,8 @@ async function run(
   describeUpload(original, options);
   const left = deadline - Date.now();
   let result: JobResult;
-  if (retries >= MAX_TRIES || left <= 0) {
-    const reason = left <= 0 ? "expired" : "crashed";
+  if (retries >= LAST_RETRY || left <= 0) {
+    const reason = left <= 0 ? "expired" : "last_try";
     Sentry.captureMessage("video_job_skipped", { level: "error", tags: { reason } });
     log.error({ reason, retries }, "job skipped");
     result = UNAVAILABLE;
