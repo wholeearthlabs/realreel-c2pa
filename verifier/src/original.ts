@@ -21,25 +21,21 @@ import {
 } from "./profiles/_shared.js";
 import { makeTrustSourceResolver } from "./trust/dispatcher.js";
 import type { TrustConfig } from "./trust/types.js";
-import { buildVerifierSettings, fetchesOcsp, readStoreWithOcsp } from "./verify.js";
+import { buildVerifierSettings, fetchesOcsp, readStoreWithOcsp, type MediaAsset } from "./verify.js";
 
 export { VerifyError, VerifyErrorCode };
 export { sniffContainer } from "./container-sniff.js";
-export { C2PA_SIGNING_EKU_CONFIG } from "./verify.js";
+export { C2PA_SIGNING_EKU_CONFIG, type MediaAsset } from "./verify.js";
 export { loadTrustConfig } from "./trust/loader.js";
 export type { TrustConfig } from "./trust/types.js";
 
 /** The original's manifest store, read offline. Null when the file carries no
  * manifest; throws on one that can't be parsed. */
 export async function readOriginalStore(
-  assetBytes: Buffer,
-  mimeType: string,
+  asset: MediaAsset,
   trustConfig: TrustConfig,
 ): Promise<ManifestStoreShape | null> {
-  const reader = await Reader.fromAsset(
-    { buffer: assetBytes, mimeType },
-    buildVerifierSettings(trustConfig),
-  );
+  const reader = await Reader.fromAsset(asset, buildVerifierSettings(trustConfig));
   return reader ? (reader.json() as unknown as ManifestStoreShape) : null;
 }
 
@@ -51,17 +47,16 @@ function classifyCaptureStatus(store: ManifestStoreShape): void {
 /**
  * Throws VerifyError unless the file could be the parent of an accepted Stage 2,
  * its revocation denylist aside. `store` is readOriginalStore's result for the
- * same bytes. Same checks and order as verifyRealReel, except that the capture's
+ * same file. Same checks and order as verifyRealReel, except that the capture's
  * hard binding is judged live, since these are still the bytes it covers.
  */
 export async function enforceOriginal(args: {
   store: ManifestStoreShape;
-  assetBytes: Buffer;
-  mimeType: string;
+  asset: MediaAsset;
   trustConfig: TrustConfig;
   networkRevocation: boolean;
 }): Promise<void> {
-  const { store, assetBytes, mimeType, trustConfig, networkRevocation } = args;
+  const { store, asset, trustConfig, networkRevocation } = args;
   enforceNoGenerativeAi(store);
   classifyCaptureStatus(store);
 
@@ -92,12 +87,7 @@ export async function enforceOriginal(args: {
   enforceRecordedIngredientResults(store);
 
   if (source.revocation && fetchesOcsp(trustConfig, networkRevocation)) {
-    const online = await readStoreWithOcsp(
-      assetBytes,
-      mimeType,
-      trustConfig,
-      source.revocation.ocsp_hosts,
-    );
+    const online = await readStoreWithOcsp(asset, trustConfig, source.revocation.ocsp_hosts);
     classifyCaptureStatus(online);
     if (capture === active) enforceOriginalRevocationStatus(online, source);
     else enforceParentRevocationStatus(online, capture, source);
