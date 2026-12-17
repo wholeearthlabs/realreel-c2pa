@@ -26,6 +26,7 @@ import {
   settingsToJson,
   type Settings,
 } from "@contentauth/c2pa-node";
+import { stat } from "node:fs/promises";
 import { VerifyError, VerifyErrorCode } from "./errors.js";
 import type { PlayIntegrityConfig } from "./config.js";
 import type { TrustConfig } from "./trust/types.js";
@@ -52,6 +53,11 @@ import {
   ALLOWED_UPLOAD_MIME_TYPES,
   type LocationLevel,
 } from "@realreel/c2pa-trust-core";
+
+/** A media file in memory or on disk. */
+export type MediaAsset =
+  | { buffer: Buffer; mimeType: string }
+  | { path: string; mimeType: string };
 
 export interface VerifyArgs {
   assetBytes: Buffer;
@@ -184,6 +190,9 @@ export function fetchesOcsp(
 // (15 s storage fetch, 10 s ffprobe).
 export const OCSP_FETCH_TIMEOUT_MS = 10_000;
 
+// A slow core's SHA-256. It sets a limit, so it errs low.
+const HASHED_BYTES_PER_MS = 100_000;
+
 export function withOcspTimeout<T>(
   read: Promise<T>,
   ms = OCSP_FETCH_TIMEOUT_MS,
@@ -213,21 +222,24 @@ export function withOcspTimeout<T>(
 // claims at most. Costs one extra parse. The store it returns differs from
 // the offline one only in the OCSP codes the profile then judges.
 //
+// A file on disk can be gigabytes, and the timeout covers hashing it again.
+//
 // The host allow-list is the capture source's own responders, not every
 // source's: c2pa-rs asks whichever responder the cert itself names, and the
 // fetched answer doesn't say which one replied, so a wider list would let
 // one source's responder vouch for a cert claiming to be another source.
 export async function readStoreWithOcsp(
-  assetBytes: Buffer,
-  mimeType: string,
+  asset: MediaAsset,
   trustConfig: TrustConfig,
   ocspHosts: readonly string[],
 ): Promise<ManifestStoreShape> {
+  const hashingMs = "path" in asset ? (await stat(asset.path)).size / HASHED_BYTES_PER_MS : 0;
   const reader = await withOcspTimeout(
     Reader.fromAsset(
-      { buffer: assetBytes, mimeType },
+      asset,
       buildVerifierSettings({ trustAnchorsBundle: trustConfig.trustAnchorsBundle, ocspHosts }, true),
     ),
+    OCSP_FETCH_TIMEOUT_MS + hashingMs,
   );
   if (reader === null) {
     throw new VerifyError(
@@ -373,7 +385,8 @@ export async function verify(args: VerifyArgs): Promise<VerifyResult> {
     datastore,
     tsaState,
     fetchesOcsp(trustConfig, networkRevocation)
-      ? (ocspHosts) => readStoreWithOcsp(assetBytes, normalizedMime, trustConfig, ocspHosts)
+      ? (ocspHosts) =>
+          readStoreWithOcsp({ buffer: assetBytes, mimeType: normalizedMime }, trustConfig, ocspHosts)
       : undefined,
     isWebUpload ? expectedUserId : undefined,
   );
