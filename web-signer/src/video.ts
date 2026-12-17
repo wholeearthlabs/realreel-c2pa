@@ -105,8 +105,8 @@ export async function signGatedVideo(
 ): Promise<SignedVideo> {
   const source = await readVideoMetadata(original.path);
   const { start, end } = edits.clip ?? { start: 0, end: source.duration };
-  // Seconds reach here as floats, so allow them a little slack.
-  if (!(start < end && start < source.duration && end - start <= deps.maxClipSeconds + 0.01)) {
+  // A browser can measure the same video a frame or two shorter.
+  if (!(start < end && start < source.duration && end - start <= deps.maxClipSeconds + 0.1)) {
     throw new SignerError("BAD_REQUEST", `a clip from ${start} to ${end} of ${source.duration} s`, 400);
   }
   const trim = start > 0 || end < source.duration ? { start, end } : null;
