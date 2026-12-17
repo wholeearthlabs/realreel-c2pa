@@ -51,10 +51,11 @@ export async function checkVideo(
   original: VideoFile,
   withStills: boolean,
   deps: SignerDeps,
+  signal: AbortSignal,
 ): Promise<CheckedVideo> {
   const capture = await acceptVideo(original, deps, false);
   const { coordinates, width, height, duration } = await readVideoMetadata(original.path);
-  const made = withStills ? await makeStills(deps.transcoderUrl, original.path) : null;
+  const made = withStills ? await makeStills(deps.transcoderUrl, original.path, signal) : null;
   return {
     hasGps: (coordinates ?? capture.parentAssertionCoords) !== null,
     width,
@@ -91,9 +92,13 @@ export interface SignedVideo {
 }
 
 /** Throws SignerError or the verifier's VerifyError on a video it won't sign. */
-export async function signVideo(request: SignVideoRequest, deps: SignerDeps): Promise<SignedVideo> {
+export async function signVideo(
+  request: SignVideoRequest,
+  deps: SignerDeps,
+  signal: AbortSignal,
+): Promise<SignedVideo> {
   const capture = await acceptVideo(request.original, deps, deps.networkRevocation);
-  return signGatedVideo(request, capture, deps);
+  return signGatedVideo(request, capture, deps, signal);
 }
 
 /** Everything after the checks. */
@@ -101,6 +106,7 @@ export async function signGatedVideo(
   { original, outputTitle, edits, location, challenge }: SignVideoRequest,
   capture: Capture,
   deps: SignerDeps,
+  signal: AbortSignal,
 ): Promise<SignedVideo> {
   const source = await readVideoMetadata(original.path);
   const { start, end } = edits.clip ?? { start: 0, end: source.duration };
@@ -115,7 +121,7 @@ export async function signGatedVideo(
   if (location !== "none" && !plan.captureCoords) {
     throw new SignerError("LOCATION_UNREADABLE", `location '${location}' but no GPS could be read`);
   }
-  const clip = await makeClip(deps.transcoderUrl, original.path, {
+  const request = {
     clip: trim,
     rotation: edits.rotation,
     cover: edits.cover,
@@ -124,7 +130,8 @@ export async function signGatedVideo(
       ...(source.comment ? { [COMMENT_KEY]: source.comment } : {}),
       ...(plan.stripGPS ? {} : { [LOCATION_KEY]: source.locationText! }),
     },
-  });
+  };
+  const clip = await makeClip(deps.transcoderUrl, original.path, request, signal);
   // Read from the finished file: only it shows what was really kept.
   const kept = (await readVideoMetadata(clip.video)).names;
   if (plan.stripGPS && kept.has("location")) throw new Error("the clip still holds a location");

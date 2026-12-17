@@ -3,11 +3,26 @@
 
 import { fileURLToPath } from "node:url";
 
+/** Where video jobs go. */
+export interface VideoQueue {
+  /** projects/<project>/locations/<location>/queues/<queue> */
+  queue: string;
+  /** Base URL of the video signer. */
+  signerUrl: string;
+  /** The service account Cloud Tasks calls it as. */
+  caller: string;
+}
+
 export interface Config {
   port: number;
   isProduction: boolean;
-  /** Bearer secret shared with the calling edge function. */
-  sharedSecret: string;
+  /** "main" signs photos and queues video jobs. "video" does those jobs, for the
+   * queue alone (see the README). "both", for local use, sends them to itself. */
+  role: "main" | "video" | "both";
+  /** Bearer secret shared with the calling edge function. Unset on "video". */
+  sharedSecret: string | undefined;
+  /** Set on "main" alone. */
+  videoQueue: VideoQueue | undefined;
   /** Hosts a storage URL may name (`URL.host`, port included). */
   assetStorageHostAllowlist: ReadonlySet<string>;
   /** Largest photo and video originals the service downloads. */
@@ -15,7 +30,7 @@ export interface Config {
   maxVideoBytes: number;
   /** Longest clip a video post may have, in seconds. */
   maxClipSeconds: number;
-  /** Base URL of the transcoder (transcoder/). */
+  /** Base URL of the transcoder (transcoder/). Empty on "main", which makes no clips. */
   transcoderUrl: string;
   /** The verifier's trust-sources.yaml. */
   trustSourcesPath: string;
@@ -49,6 +64,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   };
   const isProduction = env.NODE_ENV === "production";
 
+  const role = env.SIGNER_ROLE || (isProduction ? undefined : "both");
+  if (role !== "main" && role !== "video" && (role !== "both" || isProduction)) {
+    throw new Error('SIGNER_ROLE must be "main" or "video"');
+  }
+
   const hosts = require("ASSET_STORAGE_HOST_ALLOWLIST")
     .split(",")
     .map((h) => h.trim().toLowerCase())
@@ -63,14 +83,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     port: Number(env.PORT ?? 8080),
     isProduction,
-    sharedSecret: require("WEB_SIGNER_SHARED_SECRET"),
+    role,
+    sharedSecret: role === "video" ? undefined : require("WEB_SIGNER_SHARED_SECRET"),
+    videoQueue:
+      role === "main"
+        ? {
+            queue: require("VIDEO_QUEUE"),
+            signerUrl: require("VIDEO_SIGNER_URL").replace(/\/+$/, ""),
+            caller: require("VIDEO_QUEUE_CALLER"),
+          }
+        : undefined,
     assetStorageHostAllowlist: new Set(hosts),
     maxPhotoBytes: whole("MAX_ORIGINAL_MIB", 50, 512) * MIB,
     // The C2PA engine refuses a file over 10 GB.
     maxVideoBytes: whole("MAX_VIDEO_MIB", 5 * 1024, 9 * 1024) * MIB,
     // Five minutes is about 200 MB, and a signed clip is held in memory.
     maxClipSeconds: whole("MAX_CLIP_SECONDS", 60, 300),
-    transcoderUrl: require("TRANSCODER_URL"),
+    transcoderUrl: role === "main" ? "" : require("TRANSCODER_URL"),
     trustSourcesPath:
       env.TRUST_SOURCES_PATH ??
       fileURLToPath(new URL("../../verifier/trust-sources.yaml", import.meta.url)),

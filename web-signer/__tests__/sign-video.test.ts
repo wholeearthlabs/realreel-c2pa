@@ -11,6 +11,7 @@ import {
   CHALLENGE,
   LANDMARK_ISO6709,
   makeVideoCapture,
+  noDeadline,
   readStore,
   startTranscoder,
   startTsa,
@@ -63,7 +64,7 @@ const actions = (manifest: ManifestShape): Record<string, any>[] =>
   assertion(manifest, "c2pa.actions.v2")!.actions;
 
 it("signs a video the verifier accepts, with its location removed", async () => {
-  const signed = await signVideo(request(), deps);
+  const signed = await signVideo(request(), deps, noDeadline);
   // Already small enough, so it isn't scaled.
   expect(signed).toMatchObject({ width: 360, height: 640, locationLabel: null });
   await verifyUpload(signed.mp4, "none", deps, "video/mp4");
@@ -110,6 +111,7 @@ it("keeps the location of a precise post and declares the user's edits", async (
   const signed = await signVideo(
     request({ location: "precise", edits: { clip: { start: 0.5, end: 2 }, rotation: 90, cover: 1 } }),
     deps,
+    noDeadline,
   );
   expect(signed).toMatchObject({ width: 640, height: 360 });
   expect(signed.duration).toBeCloseTo(1.5, 1);
@@ -135,13 +137,13 @@ it("keeps the location of a precise post and declares the user's edits", async (
 });
 
 it("removes the exact location from a general post", async () => {
-  const signed = await signVideo(request({ location: "general" }), deps);
+  const signed = await signVideo(request({ location: "general" }), deps, noDeadline);
   await verifyUpload(signed.mp4, "general", deps, "video/mp4");
   expect(signed.mp4.includes("40.68")).toBe(false);
 });
 
 it("reads a video's size, length and location, and stills on request", async () => {
-  const checked = await checkVideo(capture, true, deps);
+  const checked = await checkVideo(capture, true, deps, noDeadline);
   expect(checked).toMatchObject({ hasGps: true, width: 360, height: 640, stills: { count: 12 } });
   expect(checked.duration).toBeCloseTo(3, 1);
   expect(checked.stills!.sheet.subarray(0, 2).toString("hex")).toBe("ffd8");
@@ -157,9 +159,9 @@ it("refuses what it can't sign faithfully", async () => {
     [{ original: bare, location: "general" }, "LOCATION_UNREADABLE"],
     [{ edits: { clip: { start: 2, end: 1 }, rotation: 0, cover: 0 } }, "BAD_REQUEST"],
   ] as [Partial<SignVideoRequest>, string][]) {
-    await expect(signVideo(request(changes), deps)).rejects.toMatchObject({ code });
+    await expect(signVideo(request(changes), deps, noDeadline)).rejects.toMatchObject({ code });
   }
-  await expect(signVideo(request(), { ...deps, maxClipSeconds: 2 })).rejects.toMatchObject({
-    code: "BAD_REQUEST",
-  });
+  await expect(
+    signVideo(request(), { ...deps, maxClipSeconds: 2 }, noDeadline),
+  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
 });

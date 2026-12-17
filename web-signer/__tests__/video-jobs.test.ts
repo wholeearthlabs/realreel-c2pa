@@ -1,6 +1,8 @@
-import type { Server } from "node:http";
-import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
-import { JobQueue } from "../src/jobs.js";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
+import http2 from "node:http2";
+import type { AddressInfo } from "node:net";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { loadConfig, type Config } from "../src/config.js";
 import { buildServer } from "../src/server.js";
 import type { SignerDeps } from "../src/signer.js";
 import {
@@ -27,24 +29,33 @@ let deps: SignerDeps;
 let capture: Buffer;
 /** What was stored, in order. */
 let uploads: Map<string, { contentType?: string; body: Buffer }>;
-/** Answers downloads of the original, for a test that needs them slow. */
-let released: Promise<void> = Promise.resolve();
+/** Answers a read of the original, once for the download and once before the
+ * video is published. Null is an original that was deleted. */
+let reads: number;
+let readOriginal: (read: number) => Promise<Buffer | null>;
+/** Refuses uploads, as a Storage that is down. */
+let storageDown: boolean;
+
+async function answer(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const path = req.url!.split("?")[0]!;
+  // Storage answers 400 and puts the real status in the body.
+  const refuse = (statusCode: string) => res.writeHead(400).end(JSON.stringify({ statusCode }));
+  if (req.method === "GET") {
+    const bytes = path === ORIGINAL ? await readOriginal(++reads) : null;
+    if (bytes) res.end(req.headers.range ? bytes.subarray(0, 1) : bytes);
+    else refuse("404");
+    return;
+  }
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  if (storageDown) return void res.writeHead(503).end();
+  if (uploads.has(path)) return void refuse("409");
+  uploads.set(path, { contentType: req.headers["content-type"], body: Buffer.concat(chunks) });
+  res.end("{}");
+}
 
 beforeAll(async () => {
-  storage = await serve((req, res) => {
-    const path = req.url!.split("?")[0]!;
-    if (req.method === "GET") {
-      if (path === ORIGINAL) void released.then(() => res.end(capture));
-      else res.writeHead(404).end();
-      return;
-    }
-    const chunks: Buffer[] = [];
-    req.on("data", (chunk: Buffer) => chunks.push(chunk));
-    req.on("end", () => {
-      uploads.set(path, { contentType: req.headers["content-type"], body: Buffer.concat(chunks) });
-      res.end("{}");
-    });
-  });
+  storage = await serve((req, res) => void answer(req, res));
   tsa = await startTsa();
   transcoder = await startTranscoder();
   deps = { ...(await testDeps([tsa.url])), transcoderUrl: transcoder.url };
@@ -52,7 +63,11 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   uploads = new Map();
+  reads = 0;
+  readOriginal = async () => capture;
+  storageDown = false;
 });
+afterEach(() => vi.unstubAllGlobals());
 afterAll(() => {
   storage.server.close();
   tsa.server.close();
@@ -60,6 +75,11 @@ afterAll(() => {
 });
 
 const signed = (path: string) => `${storage.url}${path}?token=t`;
+const checkBody = () => ({
+  originalUrl: signed(ORIGINAL),
+  resultUrl: signed(RESULT),
+  stillsUrl: signed(STILLS),
+});
 const signBody = (changes: object = {}) => ({
   originalUrl: signed(ORIGINAL),
   resultUrl: signed(RESULT),
@@ -73,28 +93,44 @@ const signBody = (changes: object = {}) => ({
   ...changes,
 });
 
-function start(changes: Partial<SignerDeps> = {}) {
-  const jobs = new JobQueue();
-  const config = {
+const QUEUE = {
+  queue: "projects/p/locations/l/queues/q",
+  signerUrl: "https://video-signer.test",
+  caller: "caller@p.test",
+};
+const ROLES = {
+  both: {},
+  main: { role: "main", videoQueue: QUEUE },
+  video: { role: "video", sharedSecret: undefined },
+} as const;
+
+function start(role: keyof typeof ROLES, changes: Partial<SignerDeps> = {}) {
+  const config: Config = {
     ...testConfig,
+    ...ROLES[role],
     assetStorageHostAllowlist: new Set([new URL(storage.url).host]),
   };
-  const app = buildServer(config, { ...deps, ...changes }, jobs);
-  const post = (url: string, payload: object) =>
-    app.inject({
-      method: "POST",
-      url,
-      payload,
-      headers: { authorization: `Bearer ${testConfig.sharedSecret}` },
-    });
-  return { jobs, post };
+  return buildServer(config, { ...deps, ...changes });
 }
+const asEdgeFunction = { authorization: `Bearer ${testConfig.sharedSecret}` };
 const result = () => JSON.parse(uploads.get(RESULT)!.body.toString());
 
-it("answers at once, then stores the signed video, its cover and last the result", async () => {
-  const { jobs, post } = start();
-  expect((await post("/sign-video", signBody())).statusCode).toBe(202);
-  await jobs.idle();
+/** Sends a job to the video signer, as the queue does. */
+function runJob(
+  route: "check-video" | "sign-video",
+  job: object,
+  { retries = 0, secondsLeft = 60, deps: changes = {} as Partial<SignerDeps> } = {},
+) {
+  return start("video", changes).inject({
+    method: "POST",
+    url: `/jobs/${route}`,
+    headers: { "x-cloudtasks-taskretrycount": String(retries) },
+    payload: { ...job, deadline: Date.now() + secondsLeft * 1000 },
+  });
+}
+
+it("stores the signed video, its cover and last the result, then answers", async () => {
+  expect((await runJob("sign-video", signBody())).statusCode).toBe(200);
   expect([...uploads].map(([path, { contentType }]) => [path, contentType])).toEqual([
     [COVER, "image/jpeg"],
     [OUTPUT, "video/mp4"],
@@ -111,10 +147,7 @@ it("answers at once, then stores the signed video, its cover and last the result
 });
 
 it("checks a video and stores its stills", async () => {
-  const { jobs, post } = start();
-  const body = { originalUrl: signed(ORIGINAL), resultUrl: signed(RESULT), stillsUrl: signed(STILLS) };
-  expect((await post("/check-video", body)).statusCode).toBe(202);
-  await jobs.idle();
+  expect((await runJob("check-video", checkBody())).statusCode).toBe(200);
   expect([...uploads.keys()]).toEqual([STILLS, RESULT]);
   expect(result()).toEqual({
     ok: true,
@@ -126,40 +159,145 @@ it("checks a video and stores its stills", async () => {
   });
 });
 
-it("tells a refusal from a failure worth retrying, and carries on", async () => {
-  const { jobs, post } = start({ transcoderUrl: "http://127.0.0.1:9" });
-  await post("/sign-video", signBody({ location: "none", clip: { start: 2, end: 1 } }));
-  await jobs.idle();
+it("tells a refusal from a failure worth retrying", async () => {
+  await runJob("sign-video", signBody({ clip: { start: 2, end: 1 } }));
   expect(result()).toMatchObject({ ok: false, errorCode: "BAD_REQUEST", retryable: false });
 
-  await post("/sign-video", signBody());
-  await jobs.idle();
+  uploads.clear();
+  await runJob("sign-video", signBody(), { deps: { transcoderUrl: "http://127.0.0.1:9" } });
   expect(result()).toEqual({ ok: false, errorCode: "SIGNER_UNAVAILABLE", retryable: true });
   expect(uploads.has(OUTPUT)).toBe(false);
 });
 
-it("reports unfinished jobs when it is shut down", async () => {
-  let release = () => {};
-  released = new Promise((resolve) => (release = resolve));
-  const second = RESULT.replace("job", "job-2");
-  const { jobs, post } = start();
-  await post("/sign-video", signBody());
-  await post("/sign-video", signBody({ resultUrl: signed(second) }));
-  await jobs.stop();
-  expect([...uploads.keys()].sort()).toEqual([second, RESULT].sort());
+it("finishes a job that stopped partway, keeping the files it had stored", async () => {
+  uploads.set(COVER, { body: Buffer.from("cover") });
+  uploads.set(OUTPUT, { body: Buffer.from("video") });
+  expect((await runJob("sign-video", signBody(), { retries: 1 })).statusCode).toBe(200);
+  expect(result()).toMatchObject({ ok: true, width: 360 });
+  expect(uploads.get(OUTPUT)!.body.toString()).toBe("video");
+});
+
+it("gives up without opening the video on the third try, or past the deadline", async () => {
+  for (const job of [{ retries: 2 }, { secondsLeft: 0 }]) {
+    uploads.clear();
+    expect((await runJob("sign-video", signBody(), job)).statusCode).toBe(200);
+    expect(result()).toEqual({ ok: false, errorCode: "SIGNER_UNAVAILABLE", retryable: true });
+  }
+  expect(reads).toBe(0);
+});
+
+it("stops at the deadline", async () => {
+  readOriginal = () => new Promise(() => {});
+  await runJob("check-video", checkBody(), { secondsLeft: 0.2 });
   expect(result()).toMatchObject({ ok: false, retryable: true });
-  release();
-  await jobs.idle();
+
+  // The transcoder takes the video and never answers.
+  uploads.clear();
+  readOriginal = async () => capture;
+  const stuck = http2.createServer((req) => void req.resume());
+  await new Promise<void>((done) => stuck.listen(0, "127.0.0.1", done));
+  const transcoderUrl = `http://127.0.0.1:${(stuck.address() as AddressInfo).port}`;
+  await runJob("sign-video", signBody(), { secondsLeft: 1.5, deps: { transcoderUrl } });
+  stuck.close();
+  expect([...uploads.keys()]).toEqual([RESULT]);
+  expect(result()).toEqual({ ok: false, errorCode: "SIGNER_UNAVAILABLE", retryable: true });
+});
+
+it("publishes nothing of a video that was removed meanwhile", async () => {
+  readOriginal = async (read) => (read === 1 ? capture : null);
+  await runJob("sign-video", signBody());
+  expect([...uploads.keys()]).toEqual([RESULT]);
+  expect(result()).toMatchObject({ ok: false, errorCode: "STORAGE_FETCH_FAILED" });
+});
+
+it("has the queue repeat a job whose result can't be stored", async () => {
+  storageDown = true;
+  const response = await runJob("sign-video", signBody({ clip: { start: 2, end: 1 } }));
+  expect(response.statusCode).toBe(502);
+});
+
+it("queues a job that the video signer can do", async () => {
+  const calls: { url: string; headers: Record<string, string>; body: any }[] = [];
+  let status = 200;
+  const realFetch = fetch;
+  vi.stubGlobal("fetch", async (url: string | URL, init: RequestInit) => {
+    if (!/^http:\/\/metadata\.google|^https:\/\/cloudtasks\./.test(String(url))) return realFetch(url, init);
+    const body = init.body ? JSON.parse(String(init.body)) : undefined;
+    calls.push({ url: String(url), headers: init.headers as Record<string, string>, body });
+    return Response.json({ access_token: "google-token" }, { status });
+  });
+  const post = () =>
+    start("main").inject({
+      method: "POST",
+      url: "/sign-video",
+      headers: asEdgeFunction,
+      payload: signBody(),
+    });
+
+  expect((await post()).statusCode).toBe(202);
+  const [metadata, added] = calls;
+  expect(metadata!.headers).toEqual({ "Metadata-Flavor": "Google" });
+  expect(added!.url).toBe(`https://cloudtasks.googleapis.com/v2/${QUEUE.queue}/tasks`);
+  expect(added!.headers.authorization).toBe("Bearer google-token");
+  const { httpRequest, dispatchDeadline } = added!.body.task;
+  expect(dispatchDeadline).toBe("900s");
+  expect(httpRequest).toMatchObject({
+    url: "https://video-signer.test/jobs/sign-video",
+    httpMethod: "POST",
+    oidcToken: { serviceAccountEmail: QUEUE.caller, audience: QUEUE.signerUrl },
+  });
+  const job = Buffer.from(httpRequest.body, "base64").toString();
+  expect(job).not.toContain(testConfig.sharedSecret);
+
+  const { pathname } = new URL(httpRequest.url);
+  const { headers } = httpRequest;
+  const done = await start("video").inject({ method: "POST", url: pathname, headers, payload: job });
+  expect(done.statusCode).toBe(200);
+  expect(result()).toMatchObject({ ok: true });
+
+  // The person hears at once when the job can't be added.
+  status = 404;
+  expect((await post()).statusCode).toBe(500);
+});
+
+it("runs jobs itself where there is no queue", async () => {
+  const response = await start("both").inject({
+    method: "POST",
+    url: "/check-video",
+    headers: asEdgeFunction,
+    payload: checkBody(),
+  });
+  expect(response.statusCode).toBe(202);
+  await vi.waitFor(() => expect(result()).toMatchObject({ ok: true }), 10_000);
+});
+
+it("serves each route in the role it belongs to", async () => {
+  const status = async (role: keyof typeof ROLES, url: string, headers = {}) =>
+    (await start(role).inject({ method: "POST", url, headers, payload: {} })).statusCode;
+  expect(await status("video", "/jobs/sign-video")).toBe(400);
+  for (const url of ["/check", "/sign", "/check-video", "/sign-video"]) {
+    expect(await status("video", url), url).toBe(404);
+    expect(await status("main", url), url).toBe(401);
+  }
+  expect(await status("main", "/jobs/sign-video", asEdgeFunction)).toBe(404);
+  expect(await status("both", "/jobs/sign-video")).toBe(401);
+  expect(() => loadConfig({ NODE_ENV: "production", SIGNER_ROLE: "both" })).toThrow("SIGNER_ROLE");
 });
 
 it("accepts only storage URLs of the right kind", async () => {
-  const { post } = start();
   for (const changes of [
     { originalUrl: signed(ORIGINAL.replace(".mov", ".jpg")) },
     { resultUrl: signed(OUTPUT) },
     { outputUrl: signed(RESULT) },
     { coverUrl: "http://example.com/cover.jpg" },
   ]) {
-    expect((await post("/sign-video", signBody(changes))).statusCode).toBe(400);
+    const payload = signBody(changes);
+    const response = await start("both").inject({
+      method: "POST",
+      url: "/sign-video",
+      headers: asEdgeFunction,
+      payload,
+    });
+    expect(response.statusCode).toBe(400);
   }
 });

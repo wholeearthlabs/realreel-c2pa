@@ -3,6 +3,7 @@ import { VerifyError, VerifyErrorCode } from "@realreel/verifier/original";
 import type { Config } from "./config.js";
 import { SignerError } from "./errors.js";
 import { GEOCODER_URL } from "./place-label.js";
+import type { StorageObject } from "./storage.js";
 
 export function initObservability(config: Config): void {
   if (!config.sentryDsn) return;
@@ -15,7 +16,7 @@ export function initObservability(config: Config): void {
       Sentry.fastifyIntegration({
         shouldHandleError: (e) => !(e instanceof SignerError || e instanceof VerifyError),
       }),
-      // server.ts attaches the request fields worth having.
+      // describeUpload attaches the request fields worth having.
       Sentry.requestDataIntegration({ include: { cookies: false, data: false, headers: false } }),
       // The geocoder's URL holds the photo's exact coordinates.
       Sentry.nativeNodeFetchIntegration({
@@ -24,6 +25,12 @@ export function initObservability(config: Config): void {
     ],
     tracesSampleRate: 0,
   });
+}
+
+/** Describes the upload on any later event of this request. */
+export function describeUpload({ path }: StorageObject, options: object): void {
+  Sentry.setUser({ id: path.split("/")[0] });
+  Sentry.setContext("upload", { original: path, ...options });
 }
 
 /** Reports a refusal and returns its HTTP status. */

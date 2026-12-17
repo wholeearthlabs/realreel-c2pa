@@ -52,13 +52,14 @@ export function parseStorageUrl(
 const transferTimeout = (bytes: number, bytesPerMs: number) =>
   AbortSignal.timeout(Math.ceil(30_000 + bytes / bytesPerMs));
 
-async function* readOriginal({ url }: StorageObject, maxBytes: number): AsyncGenerator<Uint8Array> {
+async function* readOriginal(
+  { url }: StorageObject,
+  maxBytes: number,
+  signal: AbortSignal,
+): AsyncGenerator<Uint8Array> {
   const tooLarge = () => new SignerError("STORAGE_FETCH_FAILED", `original exceeds ${maxBytes} bytes`);
   try {
-    const response = await fetch(url, {
-      redirect: "error",
-      signal: transferTimeout(maxBytes, 10_000),
-    });
+    const response = await fetch(url, { redirect: "error", signal });
     if (!response.ok || !response.body) {
       throw new SignerError("STORAGE_FETCH_FAILED", `storage GET returned ${response.status}`, 502);
     }
@@ -79,33 +80,85 @@ async function* readOriginal({ url }: StorageObject, maxBytes: number): AsyncGen
 
 export async function downloadOriginal(original: StorageObject, maxBytes: number): Promise<Buffer> {
   const chunks: Uint8Array[] = [];
-  for await (const chunk of readOriginal(original, maxBytes)) chunks.push(chunk);
+  const signal = transferTimeout(maxBytes, 10_000);
+  for await (const chunk of readOriginal(original, maxBytes, signal)) chunks.push(chunk);
   return Buffer.concat(chunks);
 }
 
-export function saveOriginal(original: StorageObject, maxBytes: number, path: string): Promise<void> {
-  return pipeline(readOriginal(original, maxBytes), createWriteStream(path));
+export function saveOriginal(
+  original: StorageObject,
+  maxBytes: number,
+  path: string,
+  signal: AbortSignal,
+): Promise<void> {
+  return pipeline(readOriginal(original, maxBytes, signal), createWriteStream(path));
+}
+
+/** Throws if the original has been deleted since it was read. */
+export async function assertStillStored({ url }: StorageObject, signal: AbortSignal): Promise<void> {
+  const response = await send(url, { headers: { range: "bytes=0-0" }, signal }, "storage_fetch");
+  await response.body?.cancel();
+  if (!response.ok) {
+    throw new SignerError("STORAGE_FETCH_FAILED", `the original is gone (${response.status})`, 502);
+  }
 }
 
 export async function uploadOutput(
-  { url }: StorageObject,
+  output: StorageObject,
   body: Buffer,
   contentType: string,
 ): Promise<void> {
-  let response: Response;
+  const response = await put(output, body, contentType);
+  if (!response.ok) throw refused(response);
+}
+
+/** For work that can run twice: a file that is already there counts as stored. */
+export async function storeOnce(
+  output: StorageObject,
+  body: Buffer,
+  contentType: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await put(output, body, contentType, signal);
+  if (response.ok) return;
+  // Storage answers 400 and puts the real status in the body.
+  const answer = (await response.json().catch(() => null)) as { statusCode?: string } | null;
+  if (answer?.statusCode !== "409") throw refused(response);
+}
+
+const refused = ({ status }: Response) =>
+  new SignerError("STORAGE_UPLOAD_FAILED", `storage PUT returned ${status}`, 502);
+
+function put(
+  { url }: StorageObject,
+  body: Buffer,
+  contentType: string,
+  signal?: AbortSignal,
+): Promise<Response> {
+  const timeout = transferTimeout(body.length, 1_000);
+  const init = {
+    method: "PUT",
+    headers: { "content-type": contentType, "cache-control": "max-age=3600" },
+    body: new Uint8Array(body.buffer as ArrayBuffer, body.byteOffset, body.length),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  };
+  return send(url, init, "storage_upload");
+}
+
+/** Storage's answer, whatever it says. Throws when there is none. */
+async function send(
+  url: URL,
+  init: RequestInit,
+  stage: "storage_fetch" | "storage_upload",
+): Promise<Response> {
   try {
-    response = await fetch(url, {
-      method: "PUT",
-      redirect: "error",
-      headers: { "content-type": contentType, "cache-control": "max-age=3600" },
-      body: new Uint8Array(body.buffer as ArrayBuffer, body.byteOffset, body.length),
-      signal: transferTimeout(body.length, 1_000),
-    });
+    return await fetch(url, { ...init, redirect: "error" });
   } catch (e) {
-    Sentry.captureException(e, { tags: { stage: "storage_upload" } });
-    throw new SignerError("STORAGE_UPLOAD_FAILED", "storage PUT failed", 502, { cause: e });
-  }
-  if (!response.ok) {
-    throw new SignerError("STORAGE_UPLOAD_FAILED", `storage PUT returned ${response.status}`, 502);
+    Sentry.captureException(e, { tags: { stage } });
+    const [code, verb] =
+      stage === "storage_fetch"
+        ? (["STORAGE_FETCH_FAILED", "GET"] as const)
+        : (["STORAGE_UPLOAD_FAILED", "PUT"] as const);
+    throw new SignerError(code, `storage ${verb} failed`, 502, { cause: e });
   }
 }

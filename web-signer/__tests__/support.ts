@@ -33,7 +33,9 @@ export const CHALLENGE = "c2luZ2xlLXVzZS1jaGFsbGVuZ2U=";
 export const testConfig: Config = {
   port: 0,
   isProduction: false,
+  role: "both",
   sharedSecret: "test-secret",
+  videoQueue: undefined,
   assetStorageHostAllowlist: new Set(),
   maxPhotoBytes: 10 * 1024 * 1024,
   maxVideoBytes: 10 * 1024 * 1024,
@@ -46,6 +48,9 @@ export const testConfig: Config = {
   geocodingApiKey: undefined,
   sentryDsn: undefined,
 };
+
+/** For work that has no deadline. */
+export const noDeadline = new AbortController().signal;
 
 /** A Pixel photo with an HDR gain map and GPS. */
 export const pixelOriginal = () =>
