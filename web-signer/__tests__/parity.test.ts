@@ -3,26 +3,34 @@
 //
 // Originals carry exact GPS, so only the Pixel pair is in the repo. To run
 // more, put each in __tests__/parity-pairs/<name>/ as original.jpg and
-// native.jpg (the app's upload of it). That folder is gitignored.
+// native.jpg (the app's upload of it), or original.mov or .mp4 and native.mp4.
+// That folder is gitignored.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { LocationLevel } from "@realreel/c2pa-trust-core";
+import type { LocationLevel, ManifestStoreShape } from "@realreel/c2pa-trust-core";
 import { evaluateCaptureForUpload, inventoryJpegMetadata } from "@realreel/c2pa-trust-core/upload";
 import piexif from "piexifjs";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { signGatedPhoto } from "../src/signer.js";
-import { CHALLENGE, pixelOriginal, readStore, testDeps } from "./support.js";
+import { signGatedVideo } from "../src/video.js";
+import { readVideoMetadata } from "../src/video-metadata.js";
+import { CHALLENGE, pixelOriginal, readStore, startTranscoder, testDeps } from "./support.js";
 
 const pairsDir = fileURLToPath(new URL("parity-pairs/", import.meta.url));
 const nativePixelUpload = fileURLToPath(
   new URL("../../verifier/__tests__/fixtures/pixel-og-uploaded.jpg", import.meta.url),
 );
+const localPairs = (existsSync(pairsDir) ? readdirSync(pairsDir) : []).filter(
+  (name) => !name.startsWith("."),
+);
+const videoOf = (name: string) =>
+  ["mov", "mp4"].map((type) => `${pairsDir}${name}/original.${type}`).find((path) => existsSync(path));
 const pairs = [
   { name: "pixel", original: pixelOriginal, native: () => readFileSync(nativePixelUpload) },
-  ...(existsSync(pairsDir) ? readdirSync(pairsDir) : [])
-    .filter((name) => !name.startsWith("."))
+  ...localPairs
+    .filter((name) => !videoOf(name))
     .map((name) => ({
       name,
       original: () => readFileSync(`${pairsDir}${name}/original.jpg`),
@@ -42,16 +50,14 @@ const normalized = (fields: Record<string, unknown>) =>
     Object.entries(fields).map(([k, v]) => [k, asNumber(typeof v === "number" ? String(v) : v)]),
   );
 
-async function declared(jpeg: Buffer) {
-  const store = await readStore(jpeg);
+/** What an upload's manifest says, in a form the app's and ours share. */
+async function declaredIn(bytes: Buffer, mimeType: string) {
+  const store = await readStore(bytes, mimeType);
   const { assertions = [] } = store.manifests![store.active_manifest!]!;
   const data = (label: string) =>
     assertions.find((a) => a.label === label)?.data as Record<string, any> | undefined;
   const { actions, allActionsIncluded } = data("c2pa.actions.v2")!;
-  const { width, height } = await sharp(jpeg).metadata();
   return {
-    width,
-    height,
     allActionsIncluded,
     removed: new Set<string>(
       actions.find((a: any) => a.action === "c2pa.edited.metadata")?.parameters[
@@ -66,9 +72,28 @@ async function declared(jpeg: Buffer) {
         return { action, reason, description, digitalSourceType, redacted, ...rest };
       }),
     metadata: normalized(data("c2pa.metadata")!),
-    exif: inventoryJpegMetadata(jpeg.toString("latin1"), piexif.TAGS).exif,
     label: data("org.realreel.upload")?.locationLabel as string | undefined,
   };
+}
+
+async function declared(jpeg: Buffer) {
+  const { width, height } = await sharp(jpeg).metadata();
+  const { exif } = inventoryJpegMetadata(jpeg.toString("latin1"), piexif.TAGS);
+  return { ...(await declaredIn(jpeg, "image/jpeg")), width, height, exif };
+}
+
+/** Early in-app captures name an issuer that is no longer trusted. That is the
+ * gate's business; what an upload of one declares is the same. */
+function gateCapture(store: ManifestStoreShape) {
+  for (const manifest of Object.values(store.manifests!)) {
+    if (manifest.signature_info?.issuer === "RealReel") {
+      manifest.signature_info.issuer = "Whole Earth Labs LLC";
+      manifest.signature_info.common_name = "RealReel iOS";
+    }
+  }
+  const capture = evaluateCaptureForUpload(store);
+  if (!capture.ok) throw new Error(capture.detail);
+  return capture;
 }
 
 describe.each(pairs)("$name", ({ original, native }) => {
@@ -82,17 +107,6 @@ describe.each(pairs)("$name", ({ original, native }) => {
         : "none";
     const orientation = app.actions.find((a: any) => a.action === "c2pa.orientation");
 
-    // Early in-app captures name an issuer that is no longer trusted. That is
-    // the gate's business; what an upload of one declares is the same.
-    const store = await readStore(bytes);
-    for (const manifest of Object.values(store.manifests!)) {
-      if (manifest.signature_info?.issuer === "RealReel") {
-        manifest.signature_info.issuer = "Whole Earth Labs LLC";
-        manifest.signature_info.common_name = "RealReel iOS";
-      }
-    }
-    const capture = evaluateCaptureForUpload(store);
-    if (!capture.ok) throw new Error(capture.detail);
     const { jpeg } = await signGatedPhoto(
       {
         original: { bytes, title: "original.jpg" },
@@ -104,7 +118,7 @@ describe.each(pairs)("$name", ({ original, native }) => {
         location,
         challenge: CHALLENGE,
       },
-      capture,
+      gateCapture(await readStore(bytes)),
       await testDeps([undefined]),
     );
     const web = await declared(jpeg);
@@ -118,5 +132,57 @@ describe.each(pairs)("$name", ({ original, native }) => {
     }
     web.removed = new Set([...web.removed].filter((entry) => app.removed.has(entry)));
     expect(web).toEqual({ ...app, label: undefined });
+  });
+});
+
+describe.each(localPairs.filter(videoOf))("%s", (name) => {
+  it("declares what the app declared", async () => {
+    const path = videoOf(name)!;
+    const mimeType = path.endsWith(".mov") ? "video/quicktime" : "video/mp4";
+    const native = `${pairsDir}${name}/native.mp4`;
+    const declaredVideo = async (bytes: Buffer) => {
+      const { width, height, creationTime } = await readVideoMetadata(bytes);
+      const { metadata, ...rest } = await declaredIn(bytes, "video/mp4");
+      const { "xmpDM:duration": duration, ...fields } = metadata;
+      return { ...rest, metadata: fields, duration: duration as number, width, height, creationTime };
+    };
+    const app = await declaredVideo(readFileSync(native));
+    const edit = (action: string) => app.actions.find((a: any) => a.action === action);
+    const trim = edit("c2pa.trimmed");
+
+    const transcoder = await startTranscoder();
+    const { mp4 } = await signGatedVideo(
+      {
+        original: { path, mimeType, title: "original" },
+        outputTitle: "upload.mp4",
+        edits: {
+          clip: trim && { start: trim["org.realreel.start"], end: trim["org.realreel.end"] },
+          rotation: edit("c2pa.orientation")?.["org.realreel.angle"] ?? 0,
+          cover: trim?.["org.realreel.start"] ?? 0,
+        },
+        location: app.metadata["Iptc4xmpExt:LocationCreated"]
+          ? "precise"
+          : app.label
+            ? "general"
+            : "none",
+        challenge: CHALLENGE,
+      },
+      gateCapture(await readStore(readFileSync(path), mimeType)),
+      { ...(await testDeps([undefined])), transcoderUrl: transcoder.url },
+    ).finally(transcoder.close);
+    const web = await declaredVideo(mp4);
+
+    // The iPhone app writes the time of the upload here, and drops the capture
+    // app's own tag.
+    expect(web.creationTime).toBe(web.metadata["dc:date"]);
+    app.removed.delete("mdta:com.realreel.comment");
+    // Encoders place the cuts a frame apart.
+    expect(Math.abs(web.duration - app.duration)).toBeLessThan(0.05);
+    expect(web).toEqual({
+      ...app,
+      duration: web.duration,
+      creationTime: web.creationTime,
+      label: undefined,
+    });
   });
 });

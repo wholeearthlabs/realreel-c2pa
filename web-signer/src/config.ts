@@ -10,8 +10,13 @@ export interface Config {
   sharedSecret: string;
   /** Hosts a storage URL may name (`URL.host`, port included). */
   assetStorageHostAllowlist: ReadonlySet<string>;
-  /** Largest original the service downloads. */
-  maxOriginalBytes: number;
+  /** Largest photo and video originals the service downloads. */
+  maxPhotoBytes: number;
+  maxVideoBytes: number;
+  /** Longest clip a video post may have, in seconds. */
+  maxClipSeconds: number;
+  /** Base URL of the transcoder (transcoder/). */
+  transcoderUrl: string;
   /** The verifier's trust-sources.yaml. */
   trustSourcesPath: string;
   /** Ask the camera vendor's OCSP responder about a capture before signing,
@@ -26,13 +31,20 @@ export interface Config {
   sentryDsn: string | undefined;
 }
 
-const DEFAULT_MAX_ORIGINAL_MIB = 50;
-const MAX_ORIGINAL_MIB_CEILING = 512;
+const MIB = 1024 * 1024;
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const require = (name: string): string => {
     const value = env[name]?.trim();
     if (!value) throw new Error(`Missing required env var: ${name}`);
+    return value;
+  };
+  /** The ceiling is what the code can take, not a recommendation. */
+  const whole = (name: string, fallback: number, ceiling: number): number => {
+    const value = Number(env[name] || fallback);
+    if (!Number.isInteger(value) || value < 1 || value > ceiling) {
+      throw new Error(`${name} must be a whole number from 1 to ${ceiling}`);
+    }
     return value;
   };
   const isProduction = env.NODE_ENV === "production";
@@ -42,11 +54,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     .map((h) => h.trim().toLowerCase())
     .filter(Boolean);
   if (hosts.length === 0) throw new Error("ASSET_STORAGE_HOST_ALLOWLIST names no host");
-
-  const maxMib = Number(env.MAX_ORIGINAL_MIB ?? DEFAULT_MAX_ORIGINAL_MIB);
-  if (!Number.isInteger(maxMib) || maxMib < 1 || maxMib > MAX_ORIGINAL_MIB_CEILING) {
-    throw new Error(`MAX_ORIGINAL_MIB must be a whole number from 1 to ${MAX_ORIGINAL_MIB_CEILING}`);
-  }
 
   const revocation = env.NETWORK_REVOCATION;
   if (revocation !== "true" && revocation !== "false" && (isProduction || revocation !== undefined)) {
@@ -58,7 +65,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     isProduction,
     sharedSecret: require("WEB_SIGNER_SHARED_SECRET"),
     assetStorageHostAllowlist: new Set(hosts),
-    maxOriginalBytes: maxMib * 1024 * 1024,
+    maxPhotoBytes: whole("MAX_ORIGINAL_MIB", 50, 512) * MIB,
+    // The C2PA engine refuses a file over 10 GB.
+    maxVideoBytes: whole("MAX_VIDEO_MIB", 5 * 1024, 9 * 1024) * MIB,
+    maxClipSeconds: whole("MAX_CLIP_SECONDS", 60, 600),
+    transcoderUrl: require("TRANSCODER_URL"),
     trustSourcesPath:
       env.TRUST_SOURCES_PATH ??
       fileURLToPath(new URL("../../verifier/trust-sources.yaml", import.meta.url)),

@@ -1,5 +1,5 @@
 import * as Sentry from "@sentry/node";
-import { VerifyError } from "@realreel/verifier/original";
+import { VerifyError, VerifyErrorCode } from "@realreel/verifier/original";
 import type { Config } from "./config.js";
 import { SignerError } from "./errors.js";
 import { GEOCODER_URL } from "./place-label.js";
@@ -24,4 +24,17 @@ export function initObservability(config: Config): void {
     ],
     tracesSampleRate: 0,
   });
+}
+
+/** Reports a refusal and returns its HTTP status. */
+export function reportRefusal(e: SignerError | VerifyError): number {
+  const status =
+    e instanceof SignerError ? e.status : e.code === VerifyErrorCode.VERIFIER_UNAVAILABLE ? 503 : 422;
+  const category = e instanceof VerifyError ? e.category : undefined;
+  Sentry.captureMessage(`sign_error.${e.code}`, {
+    level: status >= 500 ? "warning" : "info",
+    tags: { error_code: e.code, ...(category ? { category } : {}) },
+    extra: { detail: e.detail },
+  });
+  return status;
 }

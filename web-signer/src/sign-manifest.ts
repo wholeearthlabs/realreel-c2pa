@@ -7,8 +7,9 @@ import {
 } from "@contentauth/c2pa-node";
 import type { Manifest } from "@contentauth/c2pa-types";
 import { WEB_UPLOAD_LABEL } from "@realreel/c2pa-trust-core";
-import { C2PA_SIGNING_EKU_CONFIG } from "@realreel/verifier/original";
+import { C2PA_SIGNING_EKU_CONFIG, type MediaAsset } from "@realreel/verifier/original";
 import * as Sentry from "@sentry/node";
+import { COVER_RESOURCE } from "./manifest.js";
 import type { SigningKey } from "./signing-key.js";
 
 /** Tried in order, as the app does (both roots are in the verifier's trust pool). */
@@ -25,8 +26,10 @@ const SIGNATURE_OVERHEAD_BYTES = 20_000;
 export interface SignRequest {
   manifest: Manifest;
   /** The full-resolution original, whose validation is recorded in the claim. */
-  original: { bytes: Buffer; title: string };
-  output: Buffer;
+  original: { asset: MediaAsset; title: string };
+  output: { buffer: Buffer; mimeType: string };
+  /** The JPEG the manifest of a video names as its thumbnail. */
+  cover?: Buffer;
   trustAnchorsPem: string;
   key: SigningKey;
 }
@@ -38,7 +41,7 @@ export async function signManifest(
   const errors: Record<string, string> = {};
   for (const [tier, authority] of authorities.entries()) {
     try {
-      const signed = await withTimeout(signOnce(request, authority));
+      const signed = await signOnce(request, authority);
       if (tier > 0) {
         Sentry.captureMessage("C2PA timestamp authority fallback engaged", {
           level: "warning",
@@ -58,7 +61,7 @@ export async function signManifest(
 }
 
 async function signOnce(
-  { manifest, original, output, trustAnchorsPem, key }: SignRequest,
+  { manifest, original, output, cover, trustAnchorsPem, key }: SignRequest,
   timestampAuthority: string | undefined,
 ): Promise<Buffer> {
   const builder = await Builder.withJsonAsync(
@@ -69,8 +72,9 @@ async function signOnce(
   builder.setIntent("edit");
   await builder.addIngredient(
     JSON.stringify({ title: original.title, relationship: "parentOf" }),
-    { buffer: original.bytes, mimeType: "image/jpeg" },
+    original.asset,
   );
+  if (cover) await builder.addResource(COVER_RESOURCE, { buffer: cover, mimeType: "image/jpeg" });
   const signer = CallbackSigner.newSigner(
     {
       alg: "es256",
@@ -82,7 +86,7 @@ async function signOnce(
     (data) => key.sign(data),
   );
   const destination: DestinationBufferAsset = { buffer: null };
-  await builder.signAsync(signer, { buffer: output, mimeType: "image/jpeg" }, destination);
+  await withTimeout(builder.signAsync(signer, output, destination));
   if (!destination.buffer) throw new Error("the engine returned no signed asset");
   return destination.buffer;
 }

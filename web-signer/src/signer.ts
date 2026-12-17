@@ -1,5 +1,5 @@
-// What `check` and `sign` do with an original's bytes. The HTTP and storage
-// side is in server.ts.
+// The checks every original passes, and what `check` and `sign` do with a
+// photo's bytes. Videos are in video.ts, the HTTP and storage side in server.ts.
 
 import type { LocationLevel } from "@realreel/c2pa-trust-core";
 import {
@@ -12,11 +12,12 @@ import {
   readOriginalStore,
   sniffContainer,
   VerifyError,
+  type MediaAsset,
   type TrustConfig,
   type VerifyErrorCode,
 } from "@realreel/verifier/original";
 import { SignerError, type SignerErrorCode } from "./errors.js";
-import { buildUploadManifest } from "./manifest.js";
+import { buildUploadManifest, declarePhoto } from "./manifest.js";
 import {
   displayDimensions,
   processPhoto,
@@ -32,38 +33,39 @@ export interface SignerDeps {
   networkRevocation: boolean;
   key: SigningKey;
   geocodingApiKey: string | undefined;
+  transcoderUrl: string;
+  /** Longest clip a video post may have, in seconds. */
+  maxClipSeconds: number;
   /** This service's version, signed into the claim. */
   version: string;
   /** Overridden in tests. An undefined entry signs without a timestamp. */
   timestampAuthorities?: readonly (string | undefined)[];
 }
 
-type Capture = Extract<CaptureGateResult, { ok: true }>;
+export type Capture = Extract<CaptureGateResult, { ok: true }>;
 
 /** The app's preflight gate, then the verifier's checks of the capture. Nothing
  * else may parse the file until both pass. Throws SignerError or VerifyError. */
-async function acceptOriginal(
-  original: Buffer,
+export async function acceptOriginal(
+  asset: MediaAsset,
   trustConfig: TrustConfig,
   networkRevocation: boolean,
 ): Promise<Capture> {
-  if (sniffContainer(original) !== "jpeg") {
-    throw new SignerError("UNSUPPORTED_MEDIA", "only JPEG photos are supported");
-  }
-  const store = await readOriginalStore(original, "image/jpeg", trustConfig).catch((e: unknown) => {
+  const store = await readOriginalStore(asset, trustConfig).catch((e: unknown) => {
     throw new SignerError("MANIFEST_MALFORMED", String(e));
   });
   if (!store) throw new SignerError("NO_C2PA_MANIFEST", "the file has no C2PA manifest");
   const capture = evaluateCaptureForUpload(store);
   if (!capture.ok) throw new SignerError(capture.reason, capture.detail);
-  await enforceOriginal({
-    store,
-    assetBytes: original,
-    mimeType: "image/jpeg",
-    trustConfig,
-    networkRevocation,
-  });
+  await enforceOriginal({ store, asset, trustConfig, networkRevocation });
   return capture;
+}
+
+function acceptPhoto(original: Buffer, trustConfig: TrustConfig, networkRevocation: boolean): Promise<Capture> {
+  if (sniffContainer(original) !== "jpeg") {
+    throw new SignerError("UNSUPPORTED_MEDIA", "only JPEG photos are supported");
+  }
+  return acceptOriginal({ buffer: original, mimeType: "image/jpeg" }, trustConfig, networkRevocation);
 }
 
 export type CheckResult =
@@ -73,7 +75,7 @@ export type CheckResult =
 /** Offline: only `sign` asks a camera vendor about revocation. */
 export async function checkPhoto(original: Buffer, trustConfig: TrustConfig): Promise<CheckResult> {
   try {
-    await acceptOriginal(original, trustConfig, false);
+    await acceptPhoto(original, trustConfig, false);
     const hasGps = readPhotoMetadata(original).coordinates !== null;
     return { ok: true, hasGps, ...(await displayDimensions(original)) };
   } catch (e) {
@@ -100,7 +102,7 @@ export interface SignedPhoto {
 /** Throws SignerError or the verifier's VerifyError on a photo it won't sign. */
 export async function signPhoto(request: SignPhotoRequest, deps: SignerDeps): Promise<SignedPhoto> {
   const { trustConfig, networkRevocation } = deps;
-  const capture = await acceptOriginal(request.original.bytes, trustConfig, networkRevocation);
+  const capture = await acceptPhoto(request.original.bytes, trustConfig, networkRevocation);
   return signGatedPhoto(request, capture, deps);
 }
 
@@ -124,15 +126,18 @@ export async function signGatedPhoto(
         title: outputTitle,
         version: deps.version,
         capture,
-        edits,
-        photo,
+        declared: declarePhoto(
+          capture,
+          edits,
+          photo,
+          location === "precise" ? metadata.coordinates : null,
+        ),
         location,
         locationLabel,
-        coordinates: metadata.coordinates,
         challenge,
       }),
-      original,
-      output: photo.jpeg,
+      original: { asset: { buffer: original.bytes, mimeType: "image/jpeg" }, title: original.title },
+      output: { buffer: photo.jpeg, mimeType: "image/jpeg" },
       trustAnchorsPem: deps.trustConfig.trustAnchorsBundle,
       key: deps.key,
     },

@@ -1,4 +1,4 @@
-// POST /check and POST /sign, called only by RealReel edge functions.
+// The service's routes, called only by RealReel edge functions.
 //
 //   check  { originalUrl }
 //          → { ok: true, hasGps, width, height } or { ok: false, reason, detail }
@@ -8,26 +8,40 @@
 // Errors are { errorCode, detail }: 400 for a bad request, 401, 422 for a photo
 // this service won't sign, 502 when storage fails, 503 when a camera vendor's
 // revocation service does, 500 otherwise.
+//
+// Videos take longer than a caller can wait, so these answer 202 and write their
+// result to `resultUrl` (jobs.ts):
+//
+//   check-video  { originalUrl, resultUrl, stillsUrl }
+//          → { hasGps, width, height, duration, stills }
+//   sign-video   { originalUrl, resultUrl, outputUrl, coverUrl, clip, rotation,
+//                  cover, location, challenge }
+//          → { width, height, duration, locationLabel }
 
 import { timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { basename } from "node:path";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { LOCATION_LEVELS, type LocationLevel } from "@realreel/c2pa-trust-core";
-import { loadTrustConfig, VerifyError, VerifyErrorCode } from "@realreel/verifier/original";
+import { loadTrustConfig, VerifyError } from "@realreel/verifier/original";
 import * as Sentry from "@sentry/node";
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import { loadConfig, type Config } from "./config.js";
 import { SignerError } from "./errors.js";
-import { initObservability } from "./observability.js";
+import { JobQueue } from "./jobs.js";
+import { initObservability, reportRefusal } from "./observability.js";
 import type { PhotoEdits } from "./photo.js";
 import { checkPhoto, signPhoto, type SignerDeps } from "./signer.js";
 import { loadPemSigningKey } from "./signing-key.js";
 import {
   downloadOriginal,
   parseStorageUrl,
+  saveOriginal,
   uploadOutput,
   type StorageObject,
 } from "./storage.js";
+import { checkVideo, signVideo, type VideoEdits, type VideoFile } from "./video.js";
 
 const CHECK_BODY = {
   type: "object",
@@ -36,6 +50,9 @@ const CHECK_BODY = {
   properties: { originalUrl: { type: "string" } },
 };
 
+const ROTATION = { enum: [0, 90, 180, 270] };
+const CHALLENGE = { type: "string", pattern: "^[A-Za-z0-9+/=_-]{16,128}$" };
+
 const SIGN_BODY = {
   type: "object",
   required: ["originalUrl", "outputUrl", "rotation", "mirrored", "location", "challenge"],
@@ -43,10 +60,10 @@ const SIGN_BODY = {
   properties: {
     originalUrl: { type: "string" },
     outputUrl: { type: "string" },
-    rotation: { enum: [0, 90, 180, 270] },
+    rotation: ROTATION,
     mirrored: { type: "boolean" },
     location: { enum: LOCATION_LEVELS },
-    challenge: { type: "string", pattern: "^[A-Za-z0-9+/=_-]{16,128}$" },
+    challenge: CHALLENGE,
   },
 };
 
@@ -57,7 +74,64 @@ interface SignBody extends PhotoEdits {
   challenge: string;
 }
 
-export function buildServer(config: Config, deps: SignerDeps): FastifyInstance {
+const CHECK_VIDEO_BODY = {
+  type: "object",
+  required: ["originalUrl", "resultUrl", "stillsUrl"],
+  additionalProperties: false,
+  properties: {
+    originalUrl: { type: "string" },
+    resultUrl: { type: "string" },
+    stillsUrl: { type: ["string", "null"] },
+  },
+};
+
+interface CheckVideoBody {
+  originalUrl: string;
+  resultUrl: string;
+  stillsUrl: string | null;
+}
+
+const SECONDS = { type: "number", minimum: 0 };
+
+const SIGN_VIDEO_BODY = {
+  type: "object",
+  required: [
+    ...["originalUrl", "resultUrl", "outputUrl", "coverUrl"],
+    ...["clip", "rotation", "cover", "location", "challenge"],
+  ],
+  additionalProperties: false,
+  properties: {
+    originalUrl: { type: "string" },
+    resultUrl: { type: "string" },
+    outputUrl: { type: "string" },
+    coverUrl: { type: "string" },
+    clip: {
+      type: ["object", "null"],
+      required: ["start", "end"],
+      additionalProperties: false,
+      properties: { start: SECONDS, end: SECONDS },
+    },
+    rotation: ROTATION,
+    cover: SECONDS,
+    location: { enum: LOCATION_LEVELS },
+    challenge: CHALLENGE,
+  },
+};
+
+interface SignVideoBody extends VideoEdits {
+  originalUrl: string;
+  resultUrl: string;
+  outputUrl: string;
+  coverUrl: string;
+  location: LocationLevel;
+  challenge: string;
+}
+
+export function buildServer(
+  config: Config,
+  deps: SignerDeps,
+  jobs = new JobQueue(),
+): FastifyInstance {
   const fastify = Fastify({
     logger: config.isProduction ? true : { transport: { target: "pino-pretty" } },
     bodyLimit: 64 * 1024,
@@ -77,28 +151,45 @@ export function buildServer(config: Config, deps: SignerDeps): FastifyInstance {
 
   fastify.get("/healthz", async () => ({ ok: true }));
 
-  /** Downloads the original and describes the request on any Sentry event. */
-  async function receiveOriginal(original: StorageObject, options: object = {}): Promise<Buffer> {
-    const upload = { original: original.path, ...options };
+  /** Describes the request on any Sentry event. */
+  function describe(original: StorageObject, options: object): void {
     Sentry.setUser({ id: original.path.split("/")[0] });
-    Sentry.setContext("upload", upload);
-    const bytes = await downloadOriginal(original, config.maxOriginalBytes);
-    Sentry.setContext("upload", { ...upload, bytes: bytes.length });
+    Sentry.setContext("upload", { original: original.path, ...options });
+  }
+
+  async function receiveOriginal(original: StorageObject, options: object = {}): Promise<Buffer> {
+    describe(original, options);
+    const bytes = await downloadOriginal(original, config.maxPhotoBytes);
+    describe(original, { ...options, bytes: bytes.length });
     return bytes;
+  }
+
+  /** Downloads the original to its own folder, deleted when `work` is done. */
+  async function withVideo<T>(original: StorageObject, work: (file: VideoFile) => Promise<T>): Promise<T> {
+    const dir = await mkdtemp(join(tmpdir(), "web-signer-"));
+    try {
+      const path = join(dir, "original");
+      await saveOriginal(original, config.maxVideoBytes, path);
+      const title = basename(original.path);
+      const mimeType = title.endsWith(".mov") ? "video/quicktime" : "video/mp4";
+      return await work({ path, mimeType, title });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   }
 
   fastify.post<{ Body: { originalUrl: string } }>(
     "/check",
     { schema: { body: CHECK_BODY } },
     async (req) => {
-      const original = parseStorageUrl(req.body.originalUrl, "original", config);
+      const original = parseStorageUrl(req.body.originalUrl, "photo", config);
       return checkPhoto(await receiveOriginal(original), deps.trustConfig);
     },
   );
 
   fastify.post<{ Body: SignBody }>("/sign", { schema: { body: SIGN_BODY } }, async (req) => {
     const { originalUrl, outputUrl, rotation, mirrored, location, challenge } = req.body;
-    const original = parseStorageUrl(originalUrl, "original", config);
+    const original = parseStorageUrl(originalUrl, "photo", config);
     const output = parseStorageUrl(outputUrl, "output", config);
     const { jpeg, ...signed } = await signPhoto(
       {
@@ -118,21 +209,61 @@ export function buildServer(config: Config, deps: SignerDeps): FastifyInstance {
       },
       deps,
     );
-    await uploadOutput(output, jpeg);
+    await uploadOutput(output, jpeg, "image/jpeg");
     return { outputPath: output.path, ...signed };
   });
+
+  fastify.post<{ Body: CheckVideoBody }>(
+    "/check-video",
+    { schema: { body: CHECK_VIDEO_BODY } },
+    async (req, reply) => {
+      const original = parseStorageUrl(req.body.originalUrl, "video", config);
+      const result = parseStorageUrl(req.body.resultUrl, "report", config);
+      const stills = req.body.stillsUrl && parseStorageUrl(req.body.stillsUrl, "report", config);
+      jobs.add(result, () => {
+        describe(original, { stills: !!stills });
+        return withVideo(original, async (file) => {
+          const checked = await checkVideo(file, !!stills, deps);
+          if (!stills || !checked.stills) return { ...checked, stills: null };
+          const { sheet, ...layout } = checked.stills;
+          await uploadOutput(stills, sheet, "image/jpeg");
+          return { ...checked, stills: layout };
+        });
+      });
+      return reply.status(202).send({});
+    },
+  );
+
+  fastify.post<{ Body: SignVideoBody }>(
+    "/sign-video",
+    { schema: { body: SIGN_VIDEO_BODY } },
+    async (req, reply) => {
+      const { originalUrl, resultUrl, outputUrl, coverUrl, location, challenge, ...edits } = req.body;
+      const original = parseStorageUrl(originalUrl, "video", config);
+      const result = parseStorageUrl(resultUrl, "report", config);
+      const output = parseStorageUrl(outputUrl, "output", config);
+      const coverOutput = parseStorageUrl(coverUrl, "output", config);
+      jobs.add(result, () => {
+        describe(original, { output: output.path, ...edits, location });
+        return withVideo(original, async (file) => {
+          const { mp4, cover, ...signed } = await signVideo(
+            { original: file, outputTitle: basename(output.path), edits, location, challenge },
+            deps,
+          );
+          await uploadOutput(coverOutput, cover, "image/jpeg");
+          await uploadOutput(output, mp4, "video/mp4");
+          return signed;
+        });
+      });
+      return reply.status(202).send({});
+    },
+  );
 
   fastify.setErrorHandler((err: FastifyError | SignerError | VerifyError, _req, reply) => {
     if (err instanceof SignerError || err instanceof VerifyError) {
       const { code: errorCode, detail } = err;
-      const status = refusalStatus(err);
-      const category = err instanceof VerifyError ? err.category : undefined;
-      Sentry.captureMessage(`sign_error.${errorCode}`, {
-        level: status >= 500 ? "warning" : "info",
-        tags: { error_code: errorCode, ...(category ? { category } : {}) },
-        extra: { detail },
-      });
-      reply.log.warn({ errorCode, detail, category }, "refused");
+      const status = reportRefusal(err);
+      reply.log.warn({ errorCode, detail }, "refused");
       return reply.status(status).send({ errorCode, detail });
     }
     if (err.statusCode !== undefined && err.statusCode < 500) {
@@ -146,24 +277,29 @@ export function buildServer(config: Config, deps: SignerDeps): FastifyInstance {
   return fastify;
 }
 
-function refusalStatus(err: SignerError | VerifyError): number {
-  if (err instanceof SignerError) return err.status;
-  return err.code === VerifyErrorCode.VERIFIER_UNAVAILABLE ? 503 : 422;
-}
-
 async function main(): Promise<void> {
   const config = loadConfig();
   initObservability(config);
   const { version } = JSON.parse(
     readFileSync(new URL("../package.json", import.meta.url), "utf8"),
   ) as { version: string };
-  const fastify = buildServer(config, {
-    trustConfig: await loadTrustConfig(config.trustSourcesPath, config),
-    networkRevocation: config.networkRevocation,
-    key: await loadPemSigningKey(config.signingCertChainPath, config.signingKeyPath),
-    geocodingApiKey: config.geocodingApiKey,
-    version,
-  });
+  const jobs = new JobQueue();
+  const fastify = buildServer(
+    config,
+    {
+      trustConfig: await loadTrustConfig(config.trustSourcesPath, config),
+      networkRevocation: config.networkRevocation,
+      key: await loadPemSigningKey(config.signingCertChainPath, config.signingKeyPath),
+      geocodingApiKey: config.geocodingApiKey,
+      transcoderUrl: config.transcoderUrl,
+      maxClipSeconds: config.maxClipSeconds,
+      version,
+    },
+    jobs,
+  );
+  // Cloud Run allows 10 seconds. Anyone waiting on a video hears now instead of
+  // timing out.
+  process.once("SIGTERM", () => void jobs.stop().finally(() => process.exit(0)));
   fastify.log.info(
     { networkRevocation: config.networkRevocation, placeLabels: !!config.geocodingApiKey },
     "web-signer configured",

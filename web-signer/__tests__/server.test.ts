@@ -146,7 +146,7 @@ describe("refuses", () => {
       const response = await post("/sign", signBody({ originalUrl }));
       expect(response.statusCode, name).toBe(502);
     }
-    const small = buildServer({ ...config, maxOriginalBytes: stored.length - 1 }, deps);
+    const small = buildServer({ ...config, maxPhotoBytes: stored.length - 1 }, deps);
     const response = await post("/sign", signBody(), small);
     expect(response.json()).toMatchObject({ errorCode: "STORAGE_FETCH_FAILED" });
   });
