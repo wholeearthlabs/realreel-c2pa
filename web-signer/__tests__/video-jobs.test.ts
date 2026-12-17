@@ -75,7 +75,7 @@ afterAll(() => {
 });
 
 const signed = (path: string) => `${storage.url}${path}?token=t`;
-const checkBody = () => ({
+const stillsBody = () => ({
   originalUrl: signed(ORIGINAL),
   resultUrl: signed(RESULT),
   stillsUrl: signed(STILLS),
@@ -117,7 +117,7 @@ const result = () => JSON.parse(uploads.get(RESULT)!.body.toString());
 
 /** Sends a job to the video signer, as the queue does. */
 function runJob(
-  route: "check-video" | "sign-video",
+  route: "sign-video" | "video-stills",
   job: object,
   { retries = 0, secondsLeft = 60, deps: changes = {} as Partial<SignerDeps> } = {},
 ) {
@@ -146,15 +146,11 @@ it("stores the signed video, its cover and last the result, then answers", async
   await verifyUpload(uploads.get(OUTPUT)!.body, "none", deps, "video/mp4");
 });
 
-it("checks a video and stores its stills", async () => {
-  expect((await runJob("check-video", checkBody())).statusCode).toBe(200);
+it("stores a video's stills", async () => {
+  expect((await runJob("video-stills", stillsBody())).statusCode).toBe(200);
   expect([...uploads.keys()]).toEqual([STILLS, RESULT]);
   expect(result()).toEqual({
     ok: true,
-    hasGps: true,
-    width: 360,
-    height: 640,
-    duration: expect.closeTo(3, 1),
     stills: { count: 12, columns: 10, rows: 2, step: expect.closeTo(0.25, 2) },
   });
 });
@@ -188,7 +184,7 @@ it("gives up without opening the video on the third try, or past the deadline", 
 
 it("stops at the deadline", async () => {
   readOriginal = () => new Promise(() => {});
-  await runJob("check-video", checkBody(), { secondsLeft: 0.2 });
+  await runJob("video-stills", stillsBody(), { secondsLeft: 0.2 });
   expect(result()).toMatchObject({ ok: false, retryable: true });
 
   // The transcoder takes the video and never answers.
@@ -263,9 +259,9 @@ it("queues a job that the video signer can do", async () => {
 it("runs jobs itself where there is no queue", async () => {
   const response = await start("both").inject({
     method: "POST",
-    url: "/check-video",
+    url: "/video-stills",
     headers: asEdgeFunction,
-    payload: checkBody(),
+    payload: stillsBody(),
   });
   expect(response.statusCode).toBe(202);
   await vi.waitFor(() => expect(result()).toMatchObject({ ok: true }), 10_000);
@@ -275,7 +271,7 @@ it("serves each route in the role it belongs to", async () => {
   const status = async (role: keyof typeof ROLES, url: string, headers = {}) =>
     (await start(role).inject({ method: "POST", url, headers, payload: {} })).statusCode;
   expect(await status("video", "/jobs/sign-video")).toBe(400);
-  for (const url of ["/check", "/sign", "/check-video", "/sign-video"]) {
+  for (const url of ["/check", "/check-outline", "/sign", "/sign-video", "/video-stills"]) {
     expect(await status("video", url), url).toBe(404);
     expect(await status("main", url), url).toBe(401);
   }

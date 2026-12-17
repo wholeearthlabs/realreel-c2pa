@@ -4,7 +4,18 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Config } from "../src/config.js";
 import { buildServer } from "../src/server.js";
 import type { SignerDeps } from "../src/signer.js";
-import { CHALLENGE, makeCapture, pixelOriginal, serve, startTsa, testConfig, testDeps, verifyUpload } from "./support.js";
+import {
+  CHALLENGE,
+  makeCapture,
+  makeVideoCapture,
+  outlineOf,
+  pixelOriginal,
+  serve,
+  startTsa,
+  testConfig,
+  testDeps,
+  verifyUpload,
+} from "./support.js";
 
 const SECRET = testConfig.sharedSecret;
 const ORIGINAL = "/storage/v1/object/sign/web-originals/user-1/original.jpg";
@@ -49,6 +60,13 @@ afterAll(async () => {
 const post = (url: string, payload: object, server = app, secret = SECRET) =>
   server.inject({ method: "POST", url, payload, headers: { authorization: `Bearer ${secret}` } });
 
+function freeBox(size: number): Buffer {
+  const box = Buffer.alloc(size);
+  box.writeUInt32BE(size);
+  box.write("free", 4);
+  return box;
+}
+
 const signBody = (changes: object = {}) => ({
   originalUrl: `${storage.url}${ORIGINAL}?token=a`,
   outputUrl: `${storage.url}${OUTPUT}?token=b`,
@@ -73,6 +91,14 @@ it("checks an original, then signs it into the output path", async () => {
   });
   expect(uploaded).toMatchObject({ path: OUTPUT, contentType: "image/jpeg" });
   await verifyUpload(uploaded!.body, "precise", deps);
+});
+
+it("checks a video's outline sent in the request", async () => {
+  const video = outlineOf(await makeVideoCapture());
+  // Larger than other requests may be.
+  const outline = Buffer.concat([video, freeBox(1024 * 1024)]).toString("base64");
+  const check = await post("/check-outline", { mimeType: "video/quicktime", outline });
+  expect(check.json()).toMatchObject({ ok: true, hasGps: true, width: 360, height: 640 });
 });
 
 it("answers 503, not a refusal, when a camera vendor's revocation service is down", async () => {

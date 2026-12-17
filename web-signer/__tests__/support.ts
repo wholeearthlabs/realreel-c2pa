@@ -265,10 +265,16 @@ export async function makeVideoCapture({ gps = true }: { gps?: boolean } = {}): 
   );
 }
 
+/** A video without its media data, as the website sends it to be checked. */
+export function outlineOf(video: Buffer): Buffer {
+  const start = video.indexOf("mdat") - 4;
+  return Buffer.concat([video.subarray(0, start), video.subarray(start + video.readUInt32BE(start))]);
+}
+
 /** The same capture after the app timestamps it later: an Update Manifest on top. */
-export function drain(capture: Buffer, tsaUrl: string): Promise<Buffer> {
+export function drain(capture: Buffer, tsaUrl: string, format = "image/jpeg"): Promise<Buffer> {
   return sign(
-    { format: "image/jpeg" },
+    { format },
     "update",
     capture,
     {
