@@ -1911,7 +1911,7 @@ class PhotoAttestModule : Module() {
     // signingCredential.untrusted / timeStamp.untrusted for trusted parents
     // (a C2PA generator-conformance failure: the CA and TSA Trust Lists
     // must be consulted at ingest). One explicit pool shared by cert + TSA
-    // validation (as the verifier's buildVerifierSettings), with
+    // validation, which c2pa-rs allows up to 0.91.8, with
     // verify_timestamp_trust pinned on. Everything else — verify_after_sign,
     // the remote_manifest_fetch/ocsp_fetch SSRF pins — comes from the base
     // JSON untouched. Null/blank anchors → base returned unchanged. Built
@@ -1922,7 +1922,8 @@ class PhotoAttestModule : Module() {
     // also anchors TSA chains) and is the only form it parses at load, so a
     // pool it can't read throws into the anchorless-with-a-log fallbacks
     // above. anchors[] entries load unchecked there and would fail later, past
-    // those fallbacks. MIGRATE BEFORE ANY BUMP PAST c2pa-rs 0.91: 0.92 removes
+    // those fallbacks. MIGRATE BEFORE ANY BUMP PAST c2pa-rs 0.91.8: 0.91.9
+    // stops checking timestamps against manifest anchors, and 0.92 removes
     // the field and then ignores it, signing anchorless with no error. Steps:
     // native/README.md "Migrating to c2pa-rs 0.92". Lockstep with iOS.
     fun settingsWithTrustAnchors(baseSettingsJson: String, trustAnchorsPem: String?): String {

@@ -30,7 +30,8 @@ describe("c2pa-node validation_status backfill (claim v2)", () => {
     const trustConfig: TrustConfig = {
       sources: [],
       tsaRoots: [],
-      trustAnchorsBundle: realreelRootPem,
+      signerAnchorsPem: realreelRootPem,
+      tsaAnchorsPem: "",
       loadedIds: new Set(),
       ocspHosts: [],
     };

@@ -1,14 +1,14 @@
 // Routes a c2pa-node-verified manifest to the right verification profile
 // based on the signing leaf's organization.
 //
-// By the time this runs, c2pa-node has validated the chain, but against ONE
-// pool: every camera root plus every TSA root, including public CAs that
-// issue claim-signing certs to any organization they vet. A valid chain
-// therefore says only "some pooled CA issued this". What scopes a cert to a
-// source is this match: exact equality of `signature_info.issuer` (c2pa-rs:
+// By the time this runs, c2pa-node has validated the chain, but before c2pa-rs
+// 0.92 that check accepts every camera root plus every TSA root, including
+// public CAs that issue claim-signing certs to any organization they vet. A
+// valid chain therefore says only "some trusted CA issued this". What scopes a
+// cert to a source is this match: exact equality of `signature_info.issuer` (c2pa-rs:
 // the leaf's subject O) with the entry's `issuerMatch`, AND, when the entry
 // pins one, of `common_name` with its `commonNameMatch`. Never substring: a
-// pooled CA would issue a real cert to an organization whose name merely
+// public CA would issue a real cert to an organization whose name merely
 // contains a trusted one. The criteria are the client preflight gate's
 // (findTrustedIssuer in @realreel/c2pa-trust-core), so both agree. Unlike the
 // gate this also resolves upload-only sources; their verification profile is
@@ -31,7 +31,7 @@ import type {
  *
  * Iterates TRUSTED_ISSUERS in declaration order. The "loaded" filter against
  * `trustConfig.loadedIds` is a regression guard, not a security boundary: a
- * source whose PEM didn't load also isn't in `trustAnchorsBundle`, so
+ * source whose PEM didn't load also isn't in `signerAnchorsPem`, so
  * c2pa-node rejects manifests signed by it at chain validation before this
  * runs. The filter only bites if a cert chains to a different loaded root
  * yet carries another source's organization — keeping it makes such deploy

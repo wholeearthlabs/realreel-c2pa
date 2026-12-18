@@ -26,6 +26,7 @@ here does not imply any endorsement by their issuers.
     (https://github.com/c2pa-org/conformance-public).
 
   * DigiCert Trusted Root G4 and SSL.com Root Certification Authority RSA
+    verifier/trust-sources/c2pa-tsa-fallback/digicert-trusted-root-g4.pem
     verifier/trust-sources/c2pa-tsa-fallback/fallback-tsa-roots.pem
     Public timestamping-authority roots, redistributed to anchor RFC 3161
     timestamp tokens emitted by those authorities.

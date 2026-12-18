@@ -56,7 +56,7 @@ const YAML_SOURCES = (
  */
 const NON_SIGNER_TRUST_DIRS = new Set<string>([
   "c2pa-tsa",          // primary C2PA-conformant TSA roots (C2PA Trust List)
-  "c2pa-tsa-fallback", // general-purpose DigiCert + SSL.com roots (degraded-mode TSA fallback)
+  "c2pa-tsa-fallback", // general-purpose DigiCert + SSL.com roots
 ]);
 
 /** Parse a PEM file and extract the subject's CN attribute. Node's

@@ -1,14 +1,19 @@
 import type { Server } from "node:http";
+import { Reader } from "@contentauth/c2pa-node";
 import type { ManifestShape } from "@realreel/c2pa-trust-core";
+import { pemBundle } from "@realreel/verifier/original";
+import { buildVerifierSettings } from "@realreel/verifier/verify";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { checkPhoto, signPhoto, type SignerDeps, type SignPhotoRequest } from "../src/signer.js";
 import {
   CHALLENGE,
   drain,
+  fixture,
   makeCapture,
   pixelOriginal,
   readStore,
+  recordedTrust,
   serve,
   startTsa,
   testDeps,
@@ -159,11 +164,11 @@ describe("signPhoto", () => {
 
   it("refuses a trusted name on a certificate no trust root covers", async () => {
     const { trustConfig } = deps;
-    const anchors = trustConfig.trustAnchorsBundle.split("\n-----BEGIN").slice(0, -1);
-    const strict = {
-      ...deps,
-      trustConfig: { ...trustConfig, trustAnchorsBundle: anchors.join("\n-----BEGIN") },
+    const withoutTestRoot = {
+      signerAnchorsPem: pemBundle(trustConfig.sources),
+      tsaAnchorsPem: pemBundle(trustConfig.tsaRoots),
     };
+    const strict = { ...deps, trustConfig: { ...trustConfig, ...withoutTestRoot } };
     expect(await checkPhoto(capture, strict.trustConfig)).toMatchObject({
       ok: false,
       reason: "UNTRUSTED_ISSUER",
@@ -189,6 +194,22 @@ describe("signPhoto", () => {
 });
 
 describe("timestamps", () => {
+  // This package's engine is newer than the verifier's, and checks a timestamp
+  // against timestamp anchors alone.
+  it("are trusted under the verifier's settings on this engine too", async () => {
+    const reader = await Reader.fromAsset(
+      { buffer: fixture("realreel-drained.jpg"), mimeType: "image/jpeg" },
+      buildVerifierSettings(deps.trustConfig),
+    );
+    const { success } = (reader!.json() as any).validation_results.activeManifest;
+    expect(success.map((s: { code: string }) => s.code)).toContain("timeStamp.trusted");
+  });
+
+  it("are recorded as trusted with the capture they cover", async () => {
+    const { jpeg } = await signPhoto(request(pixelOriginal()), deps);
+    expect(await recordedTrust(jpeg)).toEqual(["signingCredential.trusted", "timeStamp.trusted"]);
+  });
+
   it("falls back to the next authority, and never signs without one", async () => {
     let asked = 0;
     const down = await serve((_req, res) => {

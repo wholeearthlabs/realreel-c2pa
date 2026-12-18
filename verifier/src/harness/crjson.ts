@@ -213,16 +213,14 @@ export function pemCertificates(bundle: string): string[] {
 }
 
 /** The settings document both children get: verify.ts's own builder with the
- *  supplied lists as the anchor pool. c2pa-rs keeps ONE pool for claim-signing
- *  and TSA certificates (EKU-discriminated), so the two lists are concatenated
- *  — the same pooling trust/loader.ts does for trust-sources.yaml. No network:
+ *  supplied lists as its signer and timestamp anchors. No network:
  *  the host allow-list is empty and OCSP fetch stays off, which keeps the
  *  output a function of its inputs. Two empty lists leave the anchors out
  *  (only the EKU list remains), so nothing is trusted. */
 export function harnessSettings(trustListPem: string, tsaTrustListPem: string): string {
-  const anchors = [...pemCertificates(trustListPem), ...pemCertificates(tsaTrustListPem)];
   return buildVerifierSettings({
-    trustAnchorsBundle: anchors.length > 0 ? anchors.join("\n") + "\n" : "",
+    signerAnchorsPem: pemCertificates(trustListPem).join("\n"),
+    tsaAnchorsPem: pemCertificates(tsaTrustListPem).join("\n"),
     ocspHosts: [],
   });
 }

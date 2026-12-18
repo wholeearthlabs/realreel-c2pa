@@ -747,7 +747,7 @@ public class PhotoAttestModule: Module {
   // parent-ingredient validation sees the real CA + TSA anchors. Mirror of
   // Android's settingsWithTrustAnchors — the canonical rationale lives there,
   // including why this is the deprecated `trust.trust_anchors` and not
-  // `trust.anchors[]`. MIGRATE BEFORE ANY BUMP PAST c2pa-rs 0.91 (0.92 drops
+  // `trust.anchors[]`. MIGRATE BEFORE ANY BUMP PAST c2pa-rs 0.91.8 (0.92 drops
   // the field silently): native/README.md "Migrating to c2pa-rs 0.92".
   // Nil/blank anchors → base unchanged.
   //

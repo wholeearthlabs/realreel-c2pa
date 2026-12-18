@@ -139,7 +139,7 @@
         "success": [
           {
             "code": "signingCredential.trusted",
-            "explanation": "signing certificate trusted, found in [manifest_system_anchors] trust anchors",
+            "explanation": "signing certificate trusted, found in [system_anchors] trust anchors",
             "url": "self#jumbf=/c2pa/urn:c2pa:83e6f941-0bd8-457c-a460-9ab7705e0a75/c2pa.signature"
           },
           {

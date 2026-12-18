@@ -35,21 +35,23 @@ describe("harness inputs", () => {
     expect(pemCertificates("not a pem")).toEqual([]);
   });
 
-  it("builds the settings through the verifier's own builder, with the two lists pooled and no network", () => {
+  it("builds the settings through the verifier's own builder, each list its own anchors, and no network", () => {
     const settings = JSON.parse(harnessSettings(TRUST_LISTS.production, TSA_LISTS.production)) as {
-      trust: { anchors: Array<{ trust_anchors: string }> };
+      trust: { anchors: Array<{ trust_kind: string; trust_anchors: string }> };
       core: { allowed_network_hosts: string[] };
       verify: Record<string, unknown>;
     };
-    expect(settings.trust.anchors).toHaveLength(1);
-    const anchors = pemCertificates(settings.trust.anchors[0]!.trust_anchors);
-    expect(anchors).toEqual([...pemCertificates(TRUST_LISTS.production), ...pemCertificates(TSA_LISTS.production)]);
-    // Byte-identical to what verify.ts hands c2pa-node for the same bundle
+    const [signer, tsa] = [TRUST_LISTS.production, TSA_LISTS.production].map(pemCertificates);
+    expect(settings.trust.anchors.map((a) => [a.trust_kind, pemCertificates(a.trust_anchors)])).toEqual([
+      ["manifest", signer],
+      ["tsa", tsa],
+    ]);
+    // Byte-identical to what verify.ts hands c2pa-node for the same anchors
     // with network revocation off — the time-stamp-trust flag rides along,
     // the host allow-list is empty and OCSP fetch is off, so the output is a
     // function of its inputs (conformance evidence must be deterministic).
     expect(harnessSettings(TRUST_LISTS.production, TSA_LISTS.production)).toBe(
-      buildVerifierSettings({ trustAnchorsBundle: anchors.join("\n") + "\n", ocspHosts: [] }),
+      buildVerifierSettings({ signerAnchorsPem: signer!.join("\n"), tsaAnchorsPem: tsa!.join("\n"), ocspHosts: [] }),
     );
     expect(settings.core).toEqual({ allowed_network_hosts: [] });
     expect(settings.verify).toMatchObject({
@@ -228,11 +230,11 @@ describe.skipIf(!harnessAvailable || !ready)("runCrjsonHarness (end to end)", ()
     expect(codes(withoutRoot.crjson, "failure")).toEqual(["signingCredential.untrusted"]);
   });
 
-  it("wrap mode: the two lists are ONE anchor pool — a root present only in the TSA list still anchors a claim signer", () => {
+  it("wrap mode: a root present only in the TSA list still anchors a claim signer (c2pa-rs < 0.92)", () => {
     // "Google C2PA Root CA G3" signs both the Pixel camera ICA and Google's
-    // TSA ICAs and is on the official C2PA TSA Trust List; c2pa-rs keeps one
-    // anchor pool (trust/types.ts "RESIDUAL"). So dropping the Pixel root
-    // from the C2PA list changes nothing while the TSA list carries it; only
+    // TSA ICAs and is on the official C2PA TSA Trust List; before 0.92 c2pa-rs
+    // checks a signer against TSA anchors too (trust/types.ts "RESIDUAL"). So
+    // dropping the Pixel root from the C2PA list changes nothing while the TSA list carries it; only
     // dropping both leaves the wrapped parent untrusted. Its leaf is past
     // notAfter (2026-12-12) on the clock, but the Stage-2 ingredient recorded
     // claimSignature.insideValidity for it, and c2pa-rs drops a live expiry so

@@ -162,7 +162,7 @@ it("checks a video by its outline", async () => {
 
   const { mp4 } = await signVideo(request(), deps, noDeadline);
   expect(await check(mp4)).toMatchObject({ ok: false, reason: "EDITED" });
-  const unknownCamera = { ...deps.trustConfig, trustAnchorsBundle: "" };
+  const unknownCamera = { ...deps.trustConfig, signerAnchorsPem: "", tsaAnchorsPem: "" };
   expect(
     await checkOutline({ buffer: outlineOf(bytes), mimeType: "video/quicktime" }, unknownCamera),
   ).toMatchObject({ ok: false, reason: "UNTRUSTED_ISSUER" });

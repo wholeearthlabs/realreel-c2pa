@@ -165,7 +165,7 @@ export async function signGatedVideo(
       original: { asset: { path: original.path, mimeType: original.mimeType }, title: original.title },
       output: { buffer: clip.video, mimeType: "video/mp4" },
       cover: clip.cover,
-      trustAnchorsPem: deps.trustConfig.trustAnchorsBundle,
+      trustConfig: deps.trustConfig,
       key: deps.key,
     },
     deps.timestampAuthorities,

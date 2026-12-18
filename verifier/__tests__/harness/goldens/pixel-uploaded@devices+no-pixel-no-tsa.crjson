@@ -372,7 +372,7 @@
           },
           {
             "code": "signingCredential.trusted",
-            "explanation": "signing certificate trusted, found in [manifest_system_anchors] trust anchors",
+            "explanation": "signing certificate trusted, found in [system_anchors] trust anchors",
             "url": "self#jumbf=/c2pa/urn:c2pa:f8f9a788-7922-4cc6-bf52-212ab1490958/c2pa.signature"
           },
           {

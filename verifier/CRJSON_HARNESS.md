@@ -36,7 +36,7 @@ c2pa-node exposes neither c2pa-rs's crJSON serializer nor a validation-time over
 - **c2patool** produces the crJSON, fed the same settings document `verify.ts` builds (`buildVerifierSettings` with the supplied anchors — shared code, not a reimplementation).
 - **The verifier's own engine** (`engine-probe.ts`) validates the same asset with the same settings at the same instant, and its validation results are compared status by status against the crJSON's. A difference is a failed run (exit 5), not a footnote.
 
-c2pa-rs keeps one anchor pool for claim-signing and TSA certificates, so the two supplied lists are concatenated into it. A root on the TSA list is therefore an acceptable claim-signing anchor to the engine — Google's C2PA root is on the official TSA list — and scoping each anchor's role stays the policy layer's job (`trust/types.ts`).
+The two supplied lists load as separate anchors, for claim signers and for timestamps. This c2pa-rs version still checks each certificate against both, so a root on the TSA list is also an acceptable claim-signing anchor to the engine (Google's C2PA root is on the official TSA list), and scoping each anchor's role stays the policy layer's job (`trust/types.ts`).
 
 ## Validation time
 

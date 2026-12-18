@@ -38,7 +38,8 @@ function configWithLoaded(...ids: string[]): TrustConfig {
   return {
     sources: ids.map(source),
     tsaRoots: [],
-    trustAnchorsBundle: "",
+    signerAnchorsPem: "",
+    tsaAnchorsPem: "",
     loadedIds: new Set(ids),
     ocspHosts: [],
   };
