@@ -58,7 +58,9 @@ beforeAll(async () => {
     challenge: CHALLENGE,
   };
   initObservability({ ...testConfig, sentryDsn: "http://key@127.0.0.1:9/1" });
-  Sentry.getClient()!.on("beforeEnvelope", (envelope) => reported.push(JSON.stringify(envelope)));
+  // Not beforeEnvelope: with a release, which Sentry takes from CI's GITHUB_SHA,
+  // the first error also sends a session update.
+  Sentry.getClient()!.on("beforeSendEvent", (event) => reported.push(JSON.stringify(event)));
 });
 afterAll(() => {
   for (const { server } of [metadata, tsa, kms, ca]) server.close();
