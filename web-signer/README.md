@@ -37,6 +37,10 @@ startup and again to renew it. Their service account may sign with the key and
 read its public key, and has `roles/run.invoker` on the transcoder, which is
 deployed with `--no-allow-unauthenticated`.
 
+Set `NETWORK_REVOCATION=true` on both, as on the verifier. They then ask the
+camera vendor's OCSP responder about each Pixel or ProofMode capture before
+signing. Neither starts in production without an explicit `true` or `false`.
+
 The watermark service calls `/watermark` on the main service with a secret of its
 own (`WATERMARK_SIGNER_SECRET`), and each request carries a token that
 `get-watermark-token` sealed with `WATERMARK_HMAC`.
@@ -47,5 +51,8 @@ own (`WATERMARK_SIGNER_SECRET`), and each request carries a token that
 make web-signer-dev          # port 8790, every route, with a throwaway certificate
 npm run test:web-signer      # signs and verifies uploads, offline
 ```
+
+Locally, network revocation is off. To test it, set `NETWORK_REVOCATION=true`
+when you start the signer and the verifier.
 
 Needs `openssl`, `ffmpeg`, ImageMagick and libjpeg-turbo's tools.
