@@ -5,6 +5,7 @@
 
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { StillsResult, TranscodeRequest, TranscodeResult } from "./protocol.js";
@@ -13,6 +14,13 @@ const run = promisify(execFile);
 
 const MAX_HEIGHT = 1080;
 const TIMEOUT_MS = 12 * 60_000;
+
+/** For HDR. In a container x265 can't count the CPUs, and without a count it
+ * runs with no thread pool. */
+export const HEVC = [
+  ...["-c:v", "libx265", "-tag:v", "hvc1"],
+  ...["-x265-params", `log-level=error:pools=${availableParallelism()}`],
+];
 
 const MIN_STILLS = 12;
 const MAX_STILLS = 60;
@@ -216,7 +224,7 @@ export async function transcode(
       // Keeps each frame's own time: phones don't record at a constant rate.
       ...["-fps_mode", "vfr", "-enc_time_base", "-1"],
       ...(source.hdr
-        ? ["-c:v", "libx265", "-preset", "fast", "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1"]
+        ? [...HEVC, "-preset", "fast", "-pix_fmt", "yuv420p10le"]
         : ["-c:v", "libx264", "-preset", "medium", "-pix_fmt", "yuv420p"]),
       ...["-b:v", "5M", "-maxrate", "10M", "-bufsize", "10M"],
       ...["-map_metadata", "-1", "-map_chapters", "-1", "-bitexact"],
