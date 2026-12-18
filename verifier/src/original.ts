@@ -25,7 +25,7 @@ import { buildVerifierSettings, fetchesOcsp, readStoreWithOcsp, type MediaAsset 
 
 export { VerifyError, VerifyErrorCode };
 export { sniffContainer } from "./container-sniff.js";
-export { C2PA_SIGNING_EKU_CONFIG, trustSettings, type EngineSettings, type MediaAsset } from "./verify.js";
+export { trustSettings, type EngineSettings, type MediaAsset } from "./verify.js";
 export { loadTrustConfig, pemBundle } from "./trust/loader.js";
 // For the web-signer's check of a post it signs a copy of.
 export { readSignatureTime } from "./cert-validity.js";

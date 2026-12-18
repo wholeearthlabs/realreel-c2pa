@@ -171,17 +171,16 @@ When a c2pa-swift / c2pa-android release moves to c2pa-rs ≥ 0.92:
 
    ```json
    "trust": {
-     "trust_config": "<EKU list>",
      "anchors": [
-       { "trust_kind": "manifest", "trust_uri": "system_anchors", "trust_anchors": "<CA roots>", "trust_config": "<EKU list>" },
+       { "trust_kind": "manifest", "trust_uri": "system_anchors", "trust_anchors": "<CA roots>" },
        { "trust_kind": "tsa", "trust_uri": "system_anchors", "trust_anchors": "<TSA roots>" }
      ]
    }
    ```
 
-   - Keep `trust_config` (`TRUST_SETTINGS_JSON`, also in the base settings):
-     c2pa-rs clears its built-in EKU list when it loads settings, so dropping it
-     records a ProofMode-style parent as `signingCredential.invalid`.
+   - Drop `trust_config`, here and in the base settings
+     (`TRUST_SETTINGS_JSON`): 0.92 keeps its built-in EKU list when it loads
+     settings.
    - Keep the two entries apart: from 0.91.9 a timestamp is checked against
      `tsa` anchors alone, and from 0.92 a signer against `manifest` ones.
      `CLIENT_TRUST_ANCHORS_PEM` is one bundle, so trust-core has to export the

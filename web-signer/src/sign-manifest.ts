@@ -22,10 +22,6 @@ const TIMESTAMP_AUTHORITIES = ["https://ts-c2pa.ssl.com/ecc", "http://timestamp.
  * for the app's uploads. */
 const RECORDED_TSA_ROOTS = new Set(["c2pa-tsa-list", "digicert-tsa"]);
 
-// The engine's HTTP client has no timeout, so a stalled authority would
-// otherwise hold the request instead of falling through to the next.
-const SIGN_TIMEOUT_MS = 15_000;
-
 // Room in the signature box for the timestamp token and COSE headers, on top
 // of the certificate chain. The engine pads what's left.
 const SIGNATURE_OVERHEAD_BYTES = 20_000;
@@ -106,7 +102,7 @@ async function signOnce(
       }),
   );
   const destination: DestinationBufferAsset = { buffer: null };
-  await withTimeout(builder.signAsync(signer, output, destination)).catch((e: unknown) => {
+  await builder.signAsync(signer, output, destination).catch((e: unknown) => {
     throw keyError ? new KeyFailure("signing key failed", { cause: keyError }) : e;
   });
   if (!destination.buffer) throw new Error("the engine returned no signed asset");
@@ -149,15 +145,4 @@ function signingSettings(
       actions: { allActionsIncluded: true },
     } as EngineSettings["builder"],
   };
-}
-
-function withTimeout<T>(work: Promise<T>): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error(`no signature after ${SIGN_TIMEOUT_MS} ms`)),
-      SIGN_TIMEOUT_MS,
-    );
-  });
-  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 }
