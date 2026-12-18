@@ -212,8 +212,8 @@ export async function verifyRealReel(
 
   // Stage 1 network revocation: a third-party capture (Pixel) has no ledger
   // row, so its revocation comes from the vendor's OCSP responder. The store
-  // above was read offline and carries no OCSP codes; this re-read carries
-  // them, so the strict classifier runs on it too (a `revoked` answer lands
+  // above was read offline; this re-read carries the responder's answer, so
+  // the strict classifier runs on it too (a `revoked` answer lands
   // in its validation_status) before the positive answer is required. Last
   // of the structural gates, so the network sees only a proven wrap and a
   // responder outage (retryable) never hides a permanent rejection; still
@@ -221,7 +221,7 @@ export async function verifyRealReel(
   if (captureSource.revocation && readWithOcsp) {
     const online = await readWithOcsp(captureSource.revocation.ocsp_hosts);
     classifyStrictValidationStatus(online.validation_status ?? [], online.active_manifest);
-    enforceParentRevocationStatus(online, capture, captureSource);
+    enforceParentRevocationStatus(store, online, capture, captureSource);
   }
 
   // === Stage 1 (parent, the capture) revocation denylist ===

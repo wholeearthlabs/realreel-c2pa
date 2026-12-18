@@ -4,19 +4,19 @@
 // codes under the ingredient assertion that references it, so the capture's
 // row is found by ingredientAssertionURI — never by position — and the active
 // manifest's own OCSP codes (always `inaccessible`: RealReel's responder is
-// off the allow-list) are ignored. Only a fetched answer is evidence: the
-// `url` of a fetch's notRevoked / revoked / unknown entries is the literal
-// "OCSP_RESPONSE", filed as `success` for notRevoked. A stapled response,
-// which anyone assembling the upload can write into the COSE unprotected
-// header, files `notRevoked` under the signature URI (as `informational` up
-// to c2pa-rs 0.90, `success` since 0.91); so does `inaccessible`.
+// off the allow-list) are ignored. Only a fetched answer is evidence, so one the
+// offline read already reports, which the file itself carries, is not.
 
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { Reader } from "@contentauth/c2pa-node";
 import { describe, it, expect } from "vitest";
 
 import { enforceParentRevocationStatus } from "../src/profiles/_shared.js";
 import { VerifyError, VerifyErrorCode } from "../src/errors.js";
 import type { ManifestStoreShape } from "../src/c2pa-shape.js";
 import type { ResolvedTrustSource } from "../src/trust/dispatcher.js";
+import { buildVerifierSettings } from "../src/verify.js";
 
 const CAPTURE = "urn:c2pa:capture";
 const ACTIVE = "urn:c2pa:active";
@@ -40,10 +40,7 @@ type Bucket = "success" | "informational" | "failure";
 
 function delta(uri: string, codes: Partial<Record<Bucket, string[]>> = {}): Delta {
   const entries = (bucket: Bucket) =>
-    (codes[bucket] ?? []).map((code) => ({
-      code,
-      url: code === INACCESSIBLE ? `self#jumbf=/c2pa/${CAPTURE}/c2pa.signature` : "OCSP_RESPONSE",
-    }));
+    (codes[bucket] ?? []).map((code) => ({ code, url: `self#jumbf=/c2pa/${CAPTURE}/c2pa.signature` }));
   return {
     ingredientAssertionURI: uri,
     validationDeltas: {
@@ -76,6 +73,10 @@ function store(deltas: Delta[]): ManifestStoreShape {
   };
 }
 
+const SKIPPED = "signingCredential.ocsp.skipped";
+/** The earlier read, for a file that carries no answer of its own. */
+const OFFLINE = store([delta(CAPTURE_URI, { informational: [SKIPPED] })]);
+
 const capture = (s: ManifestStoreShape) => s.manifests![CAPTURE]!;
 
 function thrownBy(fn: () => void): VerifyError | null {
@@ -91,12 +92,12 @@ function thrownBy(fn: () => void): VerifyError | null {
 describe("enforceParentRevocationStatus", () => {
   it("passes on the responder's notRevoked answer under the capture's ingredient assertion", () => {
     const s = store([delta(CAPTURE_URI, { success: [NOT_REVOKED] })]);
-    expect(() => enforceParentRevocationStatus(s, capture(s), PIXEL)).not.toThrow();
+    expect(() => enforceParentRevocationStatus(OFFLINE, s, capture(s), PIXEL)).not.toThrow();
   });
 
   it("rejects VERIFIER_UNAVAILABLE when the responder was inaccessible, naming the bucket and code seen", () => {
     const s = store([delta(CAPTURE_URI, { informational: [INACCESSIBLE] })]);
-    const err = thrownBy(() => enforceParentRevocationStatus(s, capture(s), PIXEL));
+    const err = thrownBy(() => enforceParentRevocationStatus(OFFLINE, s, capture(s), PIXEL));
     expect(err?.code).toBe(VerifyErrorCode.VERIFIER_UNAVAILABLE);
     expect(err?.detail).toContain(`informational:${INACCESSIBLE}`);
     expect(err?.detail).toContain("'pixel'");
@@ -106,35 +107,44 @@ describe("enforceParentRevocationStatus", () => {
   it("a notRevoked outside the success bucket is not evidence", () => {
     for (const bucket of ["informational", "failure"] as const) {
       const s = store([delta(CAPTURE_URI, { [bucket]: [NOT_REVOKED] })]);
-      const err = thrownBy(() => enforceParentRevocationStatus(s, capture(s), PIXEL));
+      const err = thrownBy(() => enforceParentRevocationStatus(OFFLINE, s, capture(s), PIXEL));
       expect(err?.code, bucket).toBe(VerifyErrorCode.VERIFIER_UNAVAILABLE);
       expect(err?.detail, bucket).toContain(`${bucket}:${NOT_REVOKED}`);
     }
   });
 
-  it("a stapled notRevoked in the success bucket is not evidence (c2pa-rs 0.91 files it there, under the signature URI)", () => {
-    const s = store([
-      {
-        ingredientAssertionURI: CAPTURE_URI,
-        validationDeltas: {
-          success: [
-            {
-              code: NOT_REVOKED,
-              explanation: "signing cert not revoked: 1234",
-              url: `self#jumbf=/c2pa/${CAPTURE}/c2pa.signature`,
-            },
-          ],
-        },
-      },
-    ]);
-    const err = thrownBy(() => enforceParentRevocationStatus(s, capture(s), PIXEL));
+  it("a notRevoked the offline read already reports is not evidence", () => {
+    const s = store([delta(CAPTURE_URI, { success: [NOT_REVOKED] })]);
+    const err = thrownBy(() => enforceParentRevocationStatus(s, s, capture(s), PIXEL));
     expect(err?.code).toBe(VerifyErrorCode.VERIFIER_UNAVAILABLE);
-    expect(err?.detail).toContain(`success:${NOT_REVOKED} (not fetched)`);
+    expect(err?.detail).toContain("the file carries its own answer");
+  });
+
+  // The rule above needs c2pa-rs to judge a staple with OCSP fetch off too. If an
+  // engine stopped, a staple would show only in the online read and pass. The
+  // fixture's capture has a `good` response from its test CA's responder stapled
+  // into its signature.
+  it("refuses a real stapled answer", async () => {
+    const fixture = (name: string) => readFile(resolve(import.meta.dirname, "fixtures", name));
+    const asset = { buffer: await fixture("stapled-ocsp-wrap.jpg"), mimeType: "image/jpeg" };
+    const trust = {
+      signerAnchorsPem: (await fixture("stapled-ocsp-root.pem")).toString(),
+      tsaAnchorsPem: "",
+      ocspHosts: ["http://ocsp.invalid"],
+    };
+    const read = async (fetch: boolean) =>
+      (await Reader.fromAsset(asset, buildVerifierSettings(trust, fetch)))!.json() as unknown as ManifestStoreShape;
+    const [offline, online] = [await read(false), await read(true)];
+    const parent = online.manifests![online.active_manifest!]!.ingredients![0]!.active_manifest!;
+    const err = thrownBy(() =>
+      enforceParentRevocationStatus(offline, online, online.manifests![parent]!, PIXEL),
+    );
+    expect(err?.detail).toContain(`the file carries its own answer; OCSP codes seen: success:${NOT_REVOKED}`);
   });
 
   it("rejects when no OCSP code reached the capture at all", () => {
     for (const s of [store([delta(CAPTURE_URI)]), store([])]) {
-      const err = thrownBy(() => enforceParentRevocationStatus(s, capture(s), PIXEL));
+      const err = thrownBy(() => enforceParentRevocationStatus(OFFLINE, s, capture(s), PIXEL));
       expect(err?.code).toBe(VerifyErrorCode.VERIFIER_UNAVAILABLE);
       expect(err?.detail).toContain("none");
     }
@@ -148,7 +158,7 @@ describe("enforceParentRevocationStatus", () => {
       delta(CAPTURE_URI, { informational: [INACCESSIBLE] }),
     ]);
     expect(
-      thrownBy(() => enforceParentRevocationStatus(wrongRow, capture(wrongRow), PIXEL))?.code,
+      thrownBy(() => enforceParentRevocationStatus(OFFLINE, wrongRow, capture(wrongRow), PIXEL))?.code,
     ).toBe(VerifyErrorCode.VERIFIER_UNAVAILABLE);
     // notRevoked at index 1 under the capture's URI is.
     const rightRow = store([
@@ -156,15 +166,15 @@ describe("enforceParentRevocationStatus", () => {
       delta(CAPTURE_URI, { success: [NOT_REVOKED] }),
     ]);
     expect(() =>
-      enforceParentRevocationStatus(rightRow, capture(rightRow), PIXEL),
+      enforceParentRevocationStatus(OFFLINE, rightRow, capture(rightRow), PIXEL),
     ).not.toThrow();
   });
 
   it("never reads the active manifest's own OCSP codes as evidence for the capture", () => {
     const s = store([]);
-    s.validation_results!.activeManifest = { success: [{ code: NOT_REVOKED, url: "OCSP_RESPONSE" }] };
+    s.validation_results!.activeManifest = { success: [{ code: NOT_REVOKED }] };
     expect(
-      thrownBy(() => enforceParentRevocationStatus(s, capture(s), PIXEL))?.code,
+      thrownBy(() => enforceParentRevocationStatus(OFFLINE, s, capture(s), PIXEL))?.code,
     ).toBe(VerifyErrorCode.VERIFIER_UNAVAILABLE);
   });
 
@@ -172,7 +182,7 @@ describe("enforceParentRevocationStatus", () => {
     const s = store([delta(CAPTURE_URI, { success: [NOT_REVOKED] })]);
     delete s.manifests![ACTIVE]!.ingredients![0]!.label;
     expect(
-      thrownBy(() => enforceParentRevocationStatus(s, capture(s), PIXEL))?.detail,
+      thrownBy(() => enforceParentRevocationStatus(OFFLINE, s, capture(s), PIXEL))?.detail,
     ).toContain("none");
   });
 
@@ -207,12 +217,12 @@ describe("enforceParentRevocationStatus", () => {
       },
     };
     expect(() =>
-      enforceParentRevocationStatus(s, s.manifests![CAPTURE]!, PIXEL),
+      enforceParentRevocationStatus(OFFLINE, s, s.manifests![CAPTURE]!, PIXEL),
     ).not.toThrow();
   });
 
   it("skips sources without revocation", () => {
     const s = store([]);
-    expect(() => enforceParentRevocationStatus(s, capture(s), REALREEL)).not.toThrow();
+    expect(() => enforceParentRevocationStatus(OFFLINE, s, capture(s), REALREEL)).not.toThrow();
   });
 });
