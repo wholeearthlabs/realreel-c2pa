@@ -9,6 +9,32 @@ original and declares each one. It also signs the copies people share of a post,
 with a visible watermark, as an edit of the posted file. The
 [transcoder](../transcoder) makes the clip of a video and draws the watermark.
 
+```mermaid
+flowchart TB
+  picked(["Upload from<br/>the website"])
+  shared(["Someone shares<br/>or saves a post"])
+
+  picked -->|photo| check["<b>/check</b><br/>capture gate and<br/>verifier's checks"]
+  picked -->|video| outline["<b>/check-outline</b><br/>/check without<br/>the media data"]
+  check --> sign["<b>/sign</b>"]
+  outline --> queue["<b>/sign-video</b>"]
+  queue -->|Cloud Tasks| job["<b>/jobs/sign-video</b><br/>(video service)"]
+  sign --> again["Check whole file,<br/>ask vendor's OCSP"]
+  job --> again
+  again --> edit["Apply the edits<br/>(video: transcoder)"]
+
+  shared -->|watermark service| copy["<b>/watermark</b><br/>check token and<br/>post's credentials"]
+  copy --> draw["Draw watermark<br/>(transcoder)"]
+
+  edit --> manifest["<b>Sign manifest</b><br/>wraps the source,<br/>declares the edits"]
+  draw --> manifest
+  keys["Cloud KMS key,<br/>CA certificate,<br/>timestamp"] -.-> manifest
+
+  manifest -->|upload| media["Store the file,<br/>verified at posting"]
+  manifest -->|shared copy| person["Send them the<br/>watermarked copy"]
+  draw -.->|"can't be signed"| person
+```
+
 | Route                          | Does                                                   |
 | ------------------------------ | ------------------------------------------------------ |
 | `/check`, `/sign`              | Check a photo, and sign it                             |
