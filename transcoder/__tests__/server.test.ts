@@ -4,16 +4,18 @@ import { connect, type Http2Server } from "node:http2";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import {
   decodeHeader,
   encodeHeader,
   type StillsResult,
   type TranscodeRequest,
   type TranscodeResult,
+  type WatermarkProgress,
   type WatermarkRequest,
   type WatermarkResult,
 } from "../src/protocol.js";
+import { boxes, child } from "../src/mp4-boxes.js";
 import { buildServer } from "../src/server.js";
 
 const dir = mkdtempSync(join(tmpdir(), "transcoder-test-"));
@@ -37,6 +39,7 @@ beforeAll(async () => {
     ...["-display_rotation", "-90", "-i", file("flat.mp4"), "-c", "copy"],
     ...["-metadata", "location=+40.6892-074.0445/", file("source.mp4")],
   );
+  process.env.WATERMARK_ASSETS_DIR = watermarkAssets();
   server = buildServer();
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -158,8 +161,9 @@ it("brings a tall video down to 1080 high, rounding to even as the iPhone does",
   expect(result.duration).toBeCloseTo(3, 1);
 });
 
+const hlg = "setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc";
+
 it("keeps HDR", async () => {
-  const hlg = "setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc";
   ffmpeg(
     ...["-f", "lavfi", "-i", `testsrc2=s=640x360:r=30,format=yuv420p10le,${hlg}`, "-t", "0.5"],
     ...["-c:v", "libx265", "-x265-params", "log-level=error", file("hdr.mp4")],
@@ -228,7 +232,6 @@ function watermarkAssets(): string {
 }
 
 it("draws the watermark on a photo and changes nothing else", async () => {
-  process.env.WATERMARK_ASSETS_DIR = watermarkAssets();
   const photo = posted();
   ffmpeg("-f", "lavfi", "-i", "color=red:s=96x96", "-frames:v", "1", file("avatar.png"));
   const avatar = readFileSync(file("avatar.png"));
@@ -273,4 +276,89 @@ it("refuses a photo that isn't a JPEG", async () => {
   const request: WatermarkRequest = { username: "@river.walks", label: null, qrUrl: null, avatarBytes: 0 };
   const { status } = await post("/watermark-photo", Buffer.from("not a photo"), request);
   expect(status).toBe(422);
+});
+
+/** An HLG video as a phone posts it, its location and date in `udta`. */
+function postedVideo(name: string): Buffer {
+  ffmpeg(
+    ...["-f", "lavfi", "-i", `color=black:s=640x360:r=30,format=yuv420p10le,${hlg}`],
+    ...["-f", "lavfi", "-i", "sine", "-t", "1", "-c:a", "aac"],
+    ...["-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error", "-tag:v", "hvc1"],
+    ...["-metadata", "location=+40.6892-074.0445/", "-metadata", "date=2026-12-17", file(name)],
+  );
+  return readFileSync(file(name));
+}
+
+const videoRequest: WatermarkRequest = {
+  username: "@river.walks",
+  label: "video",
+  qrUrl: "https://realreel.xyz/user/river.walks/1",
+  avatarBytes: 0,
+};
+
+it("draws the watermark on an HDR video and keeps its sound and metadata", async () => {
+  const video = postedVideo("posted.mov");
+  const session = connect(url);
+  const stream = session.request({
+    ...{ ":method": "POST", ":path": "/watermark-video", "x-request": encodeHeader(videoRequest) },
+  });
+  stream.end(video);
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) chunks.push(chunk as Buffer);
+  session.close();
+
+  let body = Buffer.concat(chunks);
+  const lines: WatermarkProgress[] = [];
+  while (!lines.some((line) => "result" in line)) {
+    const end = body.indexOf("\n");
+    lines.push(JSON.parse(body.subarray(0, end).toString()) as WatermarkProgress);
+    body = body.subarray(end + 1);
+  }
+  const { result } = lines.pop() as { result: { videoBytes: number; thumbnailBytes: number } };
+  expect(result).toEqual({ width: 640, height: 360, videoBytes: result.videoBytes, thumbnailBytes: body.length - result.videoBytes });
+  expect(lines.length).toBeGreaterThan(0);
+
+  const copy = body.subarray(0, result.videoBytes);
+  writeFileSync(file("copy.mp4"), copy);
+  writeFileSync(file("copy.jpg"), body.subarray(result.videoBytes));
+  expect(probe(file("copy.jpg")).streams).toMatchObject([{ width: 256, height: 144 }]);
+  expect(probe(file("copy.mp4")).streams).toMatchObject([
+    { codec_tag_string: "hvc1", pix_fmt: "yuv420p10le", color_range: "tv", color_transfer: "arib-std-b67" },
+    { codec_name: "aac" },
+  ]);
+
+  // The same metadata, nothing lost or added, and the same sound.
+  const metadata = (mp4: Buffer) =>
+    boxes(child(mp4, "moov")!).filter((b) => b.type === "udta" || b.type === "meta").map((b) => b.bytes);
+  expect(metadata(video)).toHaveLength(1);
+  expect(video.includes("\xa9xyz", 0, "latin1")).toBe(true);
+  expect(metadata(copy)).toEqual(metadata(video));
+  expect(child(copy, "moov")!.includes("Lavc libx265")).toBe(false);
+  const sound = (name: string) => ffmpeg("-i", file(name), "-map", "0:a", "-f", "md5", "-").toString();
+  expect(sound("copy.mp4")).toBe(sound("posted.mov"));
+
+  // The edge of the QR tile is off-white: at the level of SDR white, about 73%
+  // of the HLG signal. Unconverted it would be 95%, several times as bright.
+  const edge = ffmpeg(
+    ...["-i", file("copy.mp4"), "-frames:v", "1", "-vf", "extractplanes=y,crop=30:2:588:297,scale=1:1:flags=area"],
+    ...["-f", "rawvideo", "-pix_fmt", "gray10le", "-"],
+  );
+  expect((edge.readUInt16LE(0) - 64) / 876).toBeCloseTo(0.73, 1);
+});
+
+it("stops FFmpeg when the caller leaves", async () => {
+  postedVideo("second.mov");
+  ffmpeg("-stream_loop", "59", "-i", file("second.mov"), "-c", "copy", file("long.mov"));
+  const video = readFileSync(file("long.mov"));
+  const encoding = () => execFileSync("ps", ["-A", "-o", "args="]).toString().includes("drawn.mp4");
+  const session = connect(url);
+  const stream = session.request({
+    ...{ ":method": "POST", ":path": "/watermark-video", "x-request": encodeHeader(videoRequest) },
+  });
+  stream.end(video);
+  await new Promise((resolve) => stream.once("data", resolve));
+  expect(encoding()).toBe(true);
+  stream.close();
+  await vi.waitFor(() => expect(encoding()).toBe(false), { timeout: 1000 });
+  session.close();
 });
