@@ -284,7 +284,8 @@ function postedVideo(name: string): Buffer {
     ...["-f", "lavfi", "-i", `color=black:s=640x360:r=30,format=yuv420p10le,${hlg}`],
     ...["-f", "lavfi", "-i", "sine", "-t", "1", "-c:a", "aac"],
     ...["-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error", "-tag:v", "hvc1"],
-    ...["-metadata", "location=+40.6892-074.0445/", "-metadata", "date=2026-12-17", file(name)],
+    ...["-metadata", "location=+40.6892-074.0445/", "-metadata", "date=2026-12-17"],
+    ...["-metadata", "creation_time=2026-12-17T10:00:00Z", file(name)],
   );
   return readFileSync(file(name));
 }
@@ -334,6 +335,10 @@ it("draws the watermark on an HDR video and keeps its sound and metadata", async
   expect(video.includes("\xa9xyz", 0, "latin1")).toBe(true);
   expect(metadata(copy)).toEqual(metadata(video));
   expect(child(copy, "moov")!.includes("Lavc libx265")).toBe(false);
+  // Captured then, modified now.
+  const [created, modified] = [4, 8].map((at) => child(child(copy, "moov")!, "mvhd")!.readUInt32BE(at) - 2_082_844_800);
+  expect(created).toBe(Date.parse("2026-12-17T10:00:00Z") / 1000);
+  expect(Math.abs(modified! - Date.now() / 1000)).toBeLessThan(60);
   const sound = (name: string) => ffmpeg("-i", file(name), "-map", "0:a", "-f", "md5", "-").toString();
   expect(sound("copy.mp4")).toBe(sound("posted.mov"));
 

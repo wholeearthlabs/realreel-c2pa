@@ -18,6 +18,21 @@ function box(type: string, content: Buffer[]): Buffer {
 const sampleTable = (trak: Buffer): Buffer =>
   ["mdia", "minf", "stbl"].reduce((parent, name) => child(parent, name) ?? Buffer.alloc(0), trak);
 
+const MAC_EPOCH_SECONDS = 2_082_844_800;
+
+/** Dates the copy now. FFmpeg gives it the capture's date, as it does the date
+ * of creation, which stays. */
+function setModified(moov: Buffer): void {
+  const now = Math.floor(Date.now() / 1000) + MAC_EPOCH_SECONDS;
+  const tracks = boxes(moov).filter(({ type }) => type === "trak");
+  const headers = tracks.flatMap(({ body }) => [child(body, "tkhd"), child(child(body, "mdia")!, "mdhd")]);
+  for (const header of [child(moov, "mvhd"), ...headers]) {
+    // Version 1 has 64-bit dates.
+    if (header?.[0] === 1) header.writeBigUInt64BE(BigInt(now), 12);
+    else header?.writeUInt32BE(now, 8);
+  }
+}
+
 /** Moves where a `moov` body says each chunk of media is. */
 function shiftChunks(moov: Buffer, by: number): void {
   for (const { type, body: trak } of boxes(moov)) {
@@ -56,6 +71,7 @@ export function withMetadataOf(post: Buffer, copy: Buffer): Buffer {
       }),
     ...metadataOf(source),
   ]);
+  setModified(moov.subarray(8));
   shiftChunks(moov.subarray(8), moov.length - old.bytes.length);
   return Buffer.concat([...file.slice(0, at).map((b) => b.bytes), moov, ...file.slice(at + 1).map((b) => b.bytes)]);
 }
