@@ -4,7 +4,7 @@
 
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { extractFrame, probe, tool, UNTRUSTED_INPUT, type Source } from "./ffmpeg.js";
+import { extractFrame, HEVC, probe, tool, UNTRUSTED_INPUT, type Source } from "./ffmpeg.js";
 import { withMetadataOf } from "./mp4-metadata.js";
 import type { VideoWatermarkResult, WatermarkRequest } from "./protocol.js";
 import { prepareOverlay, type Assets } from "./watermark.js";
@@ -90,7 +90,7 @@ export async function watermarkVideo(
       // Keeps each frame's own time: phones don't record at a constant rate.
       ...["-fps_mode", "vfr", "-enc_time_base", "-1"],
       ...(hdr
-        ? ["-c:v", "libx265", "-preset", "veryfast", "-x265-params", "log-level=error", "-tag:v", "hvc1"]
+        ? [...HEVC, "-preset", "veryfast"]
         : ["-c:v", "libx264", "-preset", "faster"]),
       ...["-pix_fmt", picture, ...QUALITY],
       ...(source.audio === null ? [] : ["-map", `0:${source.audio}`, "-c:a", "copy"]),
