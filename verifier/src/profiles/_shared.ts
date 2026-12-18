@@ -42,8 +42,8 @@ const JUMBF_MANIFEST_PREFIX = "self#jumbf=/c2pa/";
  *                                   is another camera's certificate)
  *   - signingCredential.expired   → CERT_EXPIRED, also when the first entry is
  *                                   untrusted for the same signature: c2pa-rs
- *                                   0.91 checks the chain's validity in its
- *                                   trust check, which it logs first. When the
+ *                                   checks the chain's validity in its trust
+ *                                   check, which it logs first. When the
  *                                   expired signature's url names a manifest
  *                                   other than `activeManifestLabel` (this
  *                                   upload's own), the detail starts with

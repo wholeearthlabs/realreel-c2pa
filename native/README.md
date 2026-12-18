@@ -130,7 +130,7 @@ untouched.
 
 ## Updating the C2PA version
 
-`ios/C2PA.version` pins `c2pa-swift` (formerly `c2pa-ios`) — the config plugin
+`ios/C2PA.version` pins `c2pa-swift` — the config plugin
 reads it at prebuild — and `android/build.gradle` pins `c2pa-android`. Keep the
 two in lockstep.
 
@@ -144,8 +144,8 @@ two in lockstep.
 
 ### Migrating to c2pa-rs 0.92 (required before any bump past 0.91.8)
 
-c2pa-rs 0.92 (scheduled mid-November 2026) removes two things this module still
-uses, and neither removal fails loudly. Do both, in lockstep, on the bump that
+c2pa-rs 0.92 removes two things this module uses, and neither removal fails
+loudly. Do both, in lockstep, on the bump that
 crosses 0.92. A bump to 0.91.9 or 0.91.10 already needs the two anchor entries
 in step 2 below.
 
@@ -156,8 +156,8 @@ deprecated `trust.trust_anchors`. 0.92 removes that field, and **unknown setting
 keys are ignored** — so bumping without this migration signs anchorless with no
 error, and every recorded parent validation reads `untrusted`.
 
-It isn't migrated yet because on 0.91 the legacy field is the only form parsed at
-settings load (`merge_legacy_trust_anchors` in c2pa-rs `sdk/src/settings/mod.rs`),
+The module writes it because on 0.91 it is the only form parsed at settings load
+(`merge_legacy_trust_anchors` in c2pa-rs `sdk/src/settings/mod.rs`),
 so a pool the engine can't read throws into the anchorless-with-a-log fallback;
 `trust.anchors[]` entries are merged in unchecked and would fail later, past it.
 
@@ -180,7 +180,8 @@ When a c2pa-swift / c2pa-android release moves to c2pa-rs ≥ 0.92:
 
    - Drop `trust_config`, here and in the base settings
      (`TRUST_SETTINGS_JSON`): 0.92 keeps its built-in EKU list when it loads
-     settings.
+     settings. Not before then: without it, 0.91 records a ProofMode-style
+     parent as `signingCredential.invalid`.
    - Keep the two entries apart: from 0.91.9 a timestamp is checked against
      `tsa` anchors alone, and from 0.92 a signer against `manifest` ones.
      `CLIENT_TRUST_ANCHORS_PEM` is one bundle, so trust-core has to export the
@@ -195,10 +196,9 @@ When a c2pa-swift / c2pa-android release moves to c2pa-rs ≥ 0.92:
 
 0.92 also removes `c2pa_load_settings` (`Signer.loadSettings` /
 `C2PASigner.loadSettings`) and `c2pa_builder_from_json` (iOS's context-less
-`Builder(manifestJSON:)`). c2pa-swift 0.0.14 already moved its context-less
-`Reader` onto c2pa-rs **defaults** rather than failing — which is why every read
-here passes an explicit context. Expect the same of a context-less `Builder`: it
-would sign silently with no `created_assertion_labels`, no auto-timestamp or
+`Builder(manifestJSON:)`). c2pa-swift's context-less `Reader` runs on c2pa-rs
+**defaults**, which is why every read here passes an explicit context. Expect the
+same of a context-less `Builder`: it would sign silently with no `created_assertion_labels`, no auto-timestamp or
 thumbnail pins, and no trust pool.
 
 1. **iOS:** build every `Builder` from a context carrying the path's settings
@@ -208,7 +208,7 @@ thumbnail pins, and no trust pool.
    explicit `enabled` pins and the lingering-anchor caveat in
    `settingsWithTrustAnchors`.
 2. **Android:** delete the remaining `C2PASigner.loadSettings` calls — every
-   Reader and Builder is already context-based, so they're inert today.
+   Reader and Builder is context-based, so they're inert.
 3. **The consuming app:** any module of its own that calls the context-less
    `Reader` needs the same explicit context.
 4. Device-test thumbnails, auto-timestamping on drains, and `created_assertions`

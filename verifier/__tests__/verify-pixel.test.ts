@@ -1,13 +1,11 @@
 // Force-wrap test: a raw single-stage Pixel capture uploaded directly is
-// REJECTED at ingestion. After the attestation-simplification refactor the
-// verifier has ONE ingestion profile (realreel) and requires every upload's
-// ACTIVE manifest to be RealReel-signed (a RealReel Stage 2). A bare Pixel
-// file has a Google-issued active manifest and no Stage 2, so it's refused.
+// REJECTED at ingestion. The verifier has ONE ingestion profile (realreel) and
+// requires every upload's ACTIVE manifest to be RealReel-signed (a RealReel
+// Stage 2). A bare Pixel file has a Google-issued active manifest and no Stage
+// 2, so it's refused.
 //
-// The Pixel ROOT stays in the trust bundle — it's still needed to validate
-// a Pixel *parent* wrapped in a RealReel Stage 2 (see
-// verify-realreel-wrap.test.ts). What changed is only that a Pixel-active
-// manifest is no longer an accepted ingestion shape.
+// The Pixel ROOT is in the trust bundle to validate a Pixel *parent* wrapped
+// in a RealReel Stage 2 (see verify-realreel-wrap.test.ts).
 //
 // Fixture: __tests__/fixtures/pixel-og.jpg — Pixel stock-camera capture
 // (2026-04-12, ~4 MB, Ultra HDR: c2pa.hash.data.part + c2pa.hash.multi-asset

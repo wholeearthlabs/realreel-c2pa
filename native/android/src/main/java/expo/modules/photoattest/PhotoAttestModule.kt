@@ -471,10 +471,10 @@ class PhotoAttestModule : Module() {
     }
 
   // Read an asset's manifest-store JSON under SIGN_SETTINGS_JSON's verify pins.
-  // Since c2pa-android 0.0.11, Reader.fromStream reads with a default c2pa-rs
-  // context (remote_manifest_fetch ON) and loadSettings no longer reaches it, so
-  // the pins go in through an explicit context: reading a user-chosen parent
-  // must never make the device issue an outbound request.
+  // Reader.fromStream reads with a default c2pa-rs context
+  // (remote_manifest_fetch ON) that loadSettings doesn't reach, so the pins go
+  // in through an explicit context: reading a user-chosen parent must never make
+  // the device issue an outbound request.
   private fun readManifestStoreJson(file: File, mime: String): String {
     var settings: C2PASettings? = null
     var context: C2PAContext? = null
@@ -654,14 +654,11 @@ class PhotoAttestModule : Module() {
 
       // CRITICAL: pass auto_timestamp_assertion settings EXPLICITLY to the
       // builder, NOT via the global C2PASigner.loadSettings(...) thread-local.
-      // In c2pa-rs 0.79.5, Builder.maybe_add_timestamp reads `self.context()
-      // .settings()` — the builder's OWN context — and a plain
+      // Builder.maybe_add_timestamp reads the builder's OWN context, and a plain
       // Builder.fromJson(json) does NOT reliably inherit the global thread-local
-      // settings across the Expo/JNI boundary (the global path silently left
-      // auto_timestamp_assertion.enabled=false, so the c2pa.time-stamp assertion
-      // was never produced — only the COSE sigTst2 on the Update Manifest's own
-      // signature). The fromJson(json, settings) overload threads the settings
-      // straight into the builder's context.
+      // settings across the Expo/JNI boundary, which silently leaves out the
+      // c2pa.time-stamp assertion. The fromJson(json, settings) overload threads
+      // the settings straight into the builder's context.
       //
       // Anchor-injection failure degrades to the BASE update settings, not to
       // a plain builder — auto_timestamp_assertion is what makes this an

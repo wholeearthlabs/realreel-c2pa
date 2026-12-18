@@ -173,9 +173,7 @@ describe("attestation envelope labels", () => {
     // String pin: these literals are part of the C2PA assertion label
     // namespace contract — native/ emits them on the
     // device, and verifier/src/attestation/{apple,play_integrity}.ts
-    // import them from this package (no longer duplicates literals).
-    // The drift surface that used to exist between server attestation
-    // modules and this package was closed in the e10cc61 review pass.
+    // import them from this package.
     expect(APP_ATTEST_LABEL).toBe("org.realreel.app_attest");
     expect(PLAY_INTEGRITY_LABEL).toBe("org.realreel.play_integrity");
   });

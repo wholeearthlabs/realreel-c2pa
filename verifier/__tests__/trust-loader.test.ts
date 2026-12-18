@@ -1,13 +1,8 @@
 // Targeted tests for loadTrustConfig invariants that don't surface
 // via the end-to-end verify-*.test.ts fixtures.
 //
-// Today the suite covers exactly one invariant: every YAML source id
-// must have a matching @realreel/c2pa-trust-core TRUSTED_ISSUERS row.
-// This replaces the deleted trust-list-yaml-lockstep.test.ts (which
-// guarded YAML/shared drift on the issuer_match field — no longer a
-// distinct concern after f00153b's single-source refactor) with a
-// runtime startup-time check inside the loader, plus this assertion
-// that the check fires.
+// The main one: every YAML source id must have a matching
+// @realreel/c2pa-trust-core TRUSTED_ISSUERS row, or the loader throws.
 
 import { describe, it, expect, afterAll } from "vitest";
 import { writeFile, rm, mkdir, copyFile } from "node:fs/promises";

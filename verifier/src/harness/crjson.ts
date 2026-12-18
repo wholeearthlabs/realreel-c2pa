@@ -482,7 +482,7 @@ export function runCrjsonHarness(
       }
       crjsonText = JSON.stringify(crjson, null, 2) + "\n";
     } else if (!tool.error && /No claim found/i.test(tool.stderr)) {
-      // c2patool 0.27.x says this for "no manifest store" — a bare asset OR
+      // c2patool says this for "no manifest store" — a bare asset OR
       // one whose store is unreadable — and exits 1 instead of emitting an
       // empty document. The crJSON for "no manifests" is fully determined
       // (§3.1), so state it under the harness's own name; the run record

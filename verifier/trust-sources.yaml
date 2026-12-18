@@ -58,9 +58,8 @@
 # Today: RealReel, Google Pixel and ProofMode. Most phones don't sign with C2PA yet; as more
 # cameras ship native C2PA, add their root here (see "To add a source" above).
 sources:
-  # The `issuerMatch` used by identifyTrustSource() no longer
-  # lives in this file — it's joined by `id` against TRUSTED_ISSUERS in
-  # @realreel/c2pa-trust-core. To add a new trusted source: register the
+  # identifyTrustSource()'s `issuerMatch` is joined by `id` from
+  # TRUSTED_ISSUERS in @realreel/c2pa-trust-core. To add a new trusted source: register the
   # entry in trust-core/src/trust-list/trusted-issuers.ts
   # FIRST, then add the per-source server policy below.
 

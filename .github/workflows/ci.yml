@@ -47,8 +47,8 @@ jobs:
         run: npm test --workspace trust-core
 
       # Packs the tarball and asserts it is genuinely dual-format (CJS loads via
-      # require + ESM via import + exports.require wired). Makes an ESM-only
-      # regression — which broke jest consumers in 0.1.0 — impossible to publish.
+      # require + ESM via import + exports.require wired). An ESM-only
+      # package breaks jest consumers.
       - name: trust-core — dual-format publish guard
         run: npm run verify:dual-format --workspace trust-core
 

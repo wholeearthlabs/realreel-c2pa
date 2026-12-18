@@ -47,7 +47,6 @@ describe("c2pa-rs host allow-list (hermetic)", () => {
   });
 
   it("with network revocation off, the only OCSP code is the informational skipped", async () => {
-    // c2pa-rs 0.91 says so explicitly; no fetch-originated answer appears.
     const store = await read(buildVerifierSettings(trustConfig));
     expect(ocspCodes(store)).toEqual(["signingCredential.ocsp.skipped"]);
     expect(codes(store, "informational")).toContain("signingCredential.ocsp.skipped");

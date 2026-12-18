@@ -25,9 +25,9 @@ import type {
 } from "../shapes/manifest.js";
 
 // Google Pixel videos' `c2pa.hash.bmff.v3` exclusions use indexed xpaths
-// (`/moov[1]/trak[3]`), which c2pa-rs resolves only from 0.91 (#2434). Older
-// engines record a false `assertion.bmffHash.mismatch` for them, and this
-// policy rejects it like any other. photo-attest >= 0.8.0 is on 0.91.
+// (`/moov[1]/trak[3]`). A signer whose c2pa-rs can't resolve those (below 0.91,
+// photo-attest below 0.8.0) records a false `assertion.bmffHash.mismatch`, and
+// this policy rejects it like any other.
 
 /** validation-code prefixes that speak to a hard binding (any family we
  * could ever meet; boxes/collection included defensively). */

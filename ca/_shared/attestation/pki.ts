@@ -958,10 +958,8 @@ export async function buildLeafCertificate(
 
   // keyUsage, critical. BIT STRING bits are MSB-first: digitalSignature is
   // bit 0, nonRepudiation bit 1. Both set (0b11000000 = 0xC0, 6 unused
-  // bits) — CP §7.1.2 requires digitalSignature + nonRepudiation, and current
-  // c2pa-rs accepts the pair (re-tested 2026-07-27 against c2patool 0.26.60;
-  // an earlier rejection blamed on c2pa-rs was a KU unusedBits encoding bug
-  // on our side).
+  // bits) — CP §7.1.2 requires digitalSignature + nonRepudiation, and c2pa-rs
+  // accepts the pair.
   const kuBytes = new Uint8Array([0xc0]);
   cert.extensions.push(
     new pkijs.Extension({

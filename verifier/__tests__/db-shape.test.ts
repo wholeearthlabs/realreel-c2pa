@@ -5,11 +5,9 @@
 // type's declared fields. The TypeScript generic on
 // `sql<RevocationRow[]>` is a trust-me-bro assertion, not enforcement.
 //
-// In a previous regression, the SELECT in db.ts missed `platform` after
-// the column was added to RevocationRow + the RPC. Strict-mode rejected
-// every upload at runtime with "unrecognized platform 'undefined'"; lenient
-// mode silently no-op'd the cross-platform mismatch checks. Caught only by
-// review, because every test in the verifier mocks db.ts wholesale.
+// A SELECT missing `platform`, say, makes strict mode reject every upload and
+// lenient mode skip the cross-platform checks, and every other test mocks
+// db.ts wholesale.
 //
 // This test source-inspects db.ts: every field declared on the
 // RevocationRow interface MUST appear in the SELECT projection. Catches

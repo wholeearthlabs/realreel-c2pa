@@ -89,8 +89,7 @@ the capture rests on its cert chaining to a trusted root — the RealReel CA at
 enrollment, or a trusted vendor (Pixel) for a wrapped third-party capture — plus
 the structural fresh-capture rule + the capture-action allowlist (`c2pa.created`
 only). This is the same enrollment-only model Pixel's C2PA camera and iOS App
-Attest both use. Any legacy embedded Stage-1 `app_attest` / `key_attest` envelope
-on an older capture is **ignored** (backward-compatible).
+Attest both use. A Stage-1 `app_attest` / `key_attest` envelope is **ignored**.
 
 Attestation enforcement applies only to **Stage 2** (the upload), as described
 above.

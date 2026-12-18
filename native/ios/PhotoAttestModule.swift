@@ -752,7 +752,7 @@ public class PhotoAttestModule: Module {
   // Nil/blank anchors → base unchanged.
   //
   // iOS-specific: settings are thread-local (c2pa_load_settings) with merge
-  // semantics, and c2pa-rs 0.91 unions anchors instead of replacing them, so a
+  // semantics, and c2pa-rs unions anchors instead of replacing them, so a
   // pool lingers on its thread after an anchored sign. Inert for unanchored
   // signs (every path sets verify_trust explicitly, as above); the one cost is
   // that a pool dropped by an in-process JS reload stays trusted until restart.

@@ -194,7 +194,7 @@ interface ValidationResults {
 // A timestamped signature's JUMBF URI → the owning manifest label, e.g.
 // "self#jumbf=/c2pa/urn:c2pa:abc…/c2pa.signature" → "urn:c2pa:abc…".
 const TSA_LABEL_FROM_URL = /\/c2pa\/([^/]+)\/c2pa\.signature/;
-// c2pa-rs 0.91 appends the anchoring list to a trusted stamp's text; the URI
+// c2pa-rs appends the anchoring list to a trusted stamp's text; the URI
 // may be empty, and a recorder may have trimmed the trailing space.
 const TRUST_LIST_SEP = ", trust list:";
 // A real TSA name is ~50 chars; 200 is slack.
@@ -211,7 +211,7 @@ const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[
  *
  * The provider name is not a structured field in the c2pa-node output: it
  * appears only in the human-readable explanation of the `timeStamp.*` entries
- * — "<prefix>: <CN>", plus ", trust list: <uri>" on c2pa-rs 0.91's trusted
+ * — "<prefix>: <CN>", plus ", trust list: <uri>" on the trusted
  * code — so we take what follows the first ": ", drop any trust-list suffix
  * whatever the code, and key it by the manifest label parsed from the entry's
  * `url`. A parent (Stage-1) manifest's entries surface under

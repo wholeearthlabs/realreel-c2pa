@@ -338,9 +338,7 @@ Deno.test("validateAndroidAttestation — a chain absent from a populated list p
 //
 // Two wire encodings tested — see extractOsPatchLevel doc-comment:
 //   - EXPLICIT (constructed): real KeyMint shape. [706] wraps a Universal
-//     INTEGER child. This is the production path that historically slipped
-//     past the unit tests, then broke every Android enrollment when the
-//     patch-gate landed.
+//     INTEGER child. This is the production path.
 //   - IMPLICIT (primitive): fallback for any future KeyMint that adopts
 //     it. Bytes sit directly in the [706] primitive's value block.
 //

@@ -15,8 +15,7 @@ interface KvNamespaceLite {
 interface Env {
   OCSP_RESPONSES: KvNamespaceLite;
   // Origin URL of the live leaf-status responder (../ocsp-leaf/ on Cloud
-  // Run). Unset until the cutover deploy: leaf CertIDs then answer
-  // `unauthorized`, same as before that responder existed.
+  // Run). Unset, leaf CertIDs answer `unauthorized`.
   LEAF_RESPONDER_ORIGIN?: string;
   // Shared secret that origin requires (`wrangler secret put`). Required
   // whenever LEAF_RESPONDER_ORIGIN is set; optional in the type only because

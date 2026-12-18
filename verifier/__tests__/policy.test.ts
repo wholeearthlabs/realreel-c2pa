@@ -607,8 +607,7 @@ describe("Policy — attestationRequired strict mode", () => {
     // enrollment-stored credCert pubkey. stubBothKeysWithPlatform sets both
     // pubkey columns null (a legacy pre-credCert iOS row), so cryptoInputsForRow
     // returns null — and we reject rather than fall back to the nonce-only
-    // path that would bypass the stored-pubkey check (the warn-and-pass
-    // fallback was removed entirely). Reaching ATTESTATION_INVALID (not
+    // path that would bypass the stored-pubkey check. Reaching ATTESTATION_INVALID (not
     // ATTESTATION_MISSING) also proves dispatch routed to the app_attest branch.
     stubBothKeysWithPlatform("ios", "ios");
     const store = makeRealReelStore({
@@ -675,7 +674,7 @@ describe("Policy — attestationRequired strict mode", () => {
   });
 
   it("accepts a manifest with no Stage 1 envelope (enrollment-only — Stage 1 ignored)", async () => {
-    // Stage 1 device-health was dropped (enrollment-only trust): a native
+    // Stage 1 trust is enrollment-only: a native
     // capture with no app_attest/play_integrity on Stage 1 is fine. The
     // load-bearing require check is Stage 2's attestation, present here. Uses
     // Android so the required-mode happy path doesn't need a stored App
@@ -1272,7 +1271,7 @@ describe("Policy — Stage 1 hard binding (recorded sign-time verdict)", () => {
   });
 
   it("rejects a wrap-mode Pixel VIDEO with a recorded bmff mismatch — enforcement is unconditional", async () => {
-    // Pre-0.91 c2pa-rs signers record this for genuine Pixel videos too; no
+    // c2pa-rs signers below 0.91 record this for genuine Pixel videos too; no
     // exemption.
     const store = makeRealReelStore({
       stage1: { ...PIXEL_STAGE1, bindingLabel: "c2pa.hash.bmff.v3" },
