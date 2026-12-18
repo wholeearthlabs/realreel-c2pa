@@ -11,6 +11,7 @@ import {
   CAPTURE_ALLOWED_ACTIONS,
   classifyStrictValidationStatus,
   enforceActionsAllowlist,
+  enforceClaimVersion,
   enforceFreshCaptureStage1,
   enforceOriginalRevocationStatus,
   enforceParentBinding,
@@ -70,6 +71,7 @@ export async function enforceOriginal(args: {
   const { store, asset, trustConfig, networkRevocation, outline = false } = args;
   enforceNoGenerativeAi(store);
   classifyCaptureStatus(store);
+  enforceClaimVersion(store);
 
   const active = getActiveManifest(store);
   if (!active) {

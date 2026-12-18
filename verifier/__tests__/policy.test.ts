@@ -285,12 +285,14 @@ function makeRealReelStore(opts: {
       // manifest object; the content-hash anchor (buildContentIdentity) reads it.
       "urn:test:stage1": {
         label: "urn:test:stage1",
+        claim_version: 2,
         signature_info: stage1SignatureInfo,
         ingredients: opts.stage1?.ingredients ?? [],
         assertions: stage1Assertions,
       },
       "urn:test:stage2": {
         label: "urn:test:stage2",
+        claim_version: 2,
         signature_info: { cert_serial_number: STAGE_2_SERIAL },
         ingredients: stage2Ingredients,
         assertions: stage2Assertions,
@@ -740,6 +742,7 @@ describe("Policy — attestationRequired strict mode", () => {
       manifests: {
         "urn:test:stage1": {
           label: "urn:test:stage1",
+          claim_version: 2,
           signature_info: {
             cert_serial_number: STAGE_1_SERIAL,
             ...DEVICE_SIGNER,
@@ -752,6 +755,7 @@ describe("Policy — attestationRequired strict mode", () => {
         },
         "urn:test:stage2": {
           label: "urn:test:stage2",
+          claim_version: 2,
           signature_info: { cert_serial_number: STAGE_2_SERIAL },
           ingredients: [
             {
@@ -866,6 +870,7 @@ function makeDrainedStore(opts?: {
     manifests: {
       "urn:test:stage1": {
         label: "urn:test:stage1",
+        claim_version: 2,
         signature_info: {
           cert_serial_number: STAGE_1_SERIAL,
           ...DEVICE_SIGNER,
@@ -885,6 +890,7 @@ function makeDrainedStore(opts?: {
       },
       "urn:test:update": {
         label: "urn:test:update",
+        claim_version: 2,
         signature_info: {
           cert_serial_number: UPDATE_SERIAL,
           ...(opts?.updateSigner ?? DEVICE_SIGNER),
@@ -904,6 +910,7 @@ function makeDrainedStore(opts?: {
       },
       "urn:test:stage2": {
         label: "urn:test:stage2",
+        claim_version: 2,
         signature_info: { cert_serial_number: STAGE_2_SERIAL },
         ingredients: [
           { active_manifest: "urn:test:update", relationship: "parentOf" },
@@ -962,6 +969,17 @@ describe("Policy — content hash (per-profile dedup key)", () => {
     delete store.manifests["urn:test:stage1"].label;
     await expect(verifyRealReel(store, "realreel", resolveSource)).rejects.toMatchObject({
       code: VerifyErrorCode.MANIFEST_MALFORMED,
+    });
+  });
+});
+
+describe("Policy — claim version", () => {
+  it.each([1, undefined])("rejects a manifest with claim version %s", async (claim_version) => {
+    const store = makeRealReelStore({}) as { manifests: Record<string, { claim_version?: number }> };
+    store.manifests["urn:test:stage1"]!.claim_version = claim_version;
+    await expect(verifyRealReel(store, "realreel", resolveSource)).rejects.toMatchObject({
+      code: VerifyErrorCode.UNTRUSTED_ISSUER,
+      detail: expect.stringContaining("claim version"),
     });
   });
 });
@@ -1083,6 +1101,7 @@ describe("Policy — TSA Update Manifest walk-through", () => {
     // Build active → u1 → u2 → ... → u6 → stage1, each uN an Update Manifest.
     const manifests: Record<string, unknown> = {
       "urn:test:stage1": {
+        claim_version: 2,
         signature_info: { cert_serial_number: STAGE_1_SERIAL },
         ingredients: [],
         assertions: [
@@ -1094,6 +1113,7 @@ describe("Policy — TSA Update Manifest walk-through", () => {
     for (let i = DEPTH; i >= 1; i--) {
       const child = i === DEPTH ? "urn:test:stage1" : `urn:test:u${i + 1}`;
       manifests[`urn:test:u${i}`] = {
+        claim_version: 2,
         signature_info: { cert_serial_number: `u${i}`, ...DEVICE_SIGNER },
         ingredients: [{ active_manifest: child, relationship: "parentOf" }],
         assertions: [
@@ -1103,6 +1123,7 @@ describe("Policy — TSA Update Manifest walk-through", () => {
       };
     }
     manifests["urn:test:stage2"] = {
+      claim_version: 2,
       signature_info: { cert_serial_number: STAGE_2_SERIAL },
       ingredients: [{ active_manifest: "urn:test:u1", relationship: "parentOf" }],
       assertions: [
