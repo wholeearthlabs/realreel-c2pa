@@ -325,13 +325,9 @@ describe("validatePlayIntegrityStructure", () => {
   });
 
   it("accepts an opaque single-segment token (the actual Standard API shape)", () => {
-    // Regression guard for the 2026-05-18 fix: the validator used to
-    // require `split(".").length === 3` (JWS compact assumption);
-    // every real Android upload failed because Standard API
-    // tokens are opaque single-segment strings. This test asserts
-    // that an opaque non-empty plausible-length token passes
-    // structural validation — leaving the actual format authority
-    // with Google's decodeIntegrityToken API.
+    // Standard API tokens are opaque single-segment strings, not compact JWS,
+    // so structural validation leaves the format to Google's
+    // decodeIntegrityToken API.
     const opaqueToken = { ...VALID_ENVELOPE, token: "ABC123_-".repeat(50) };
     const out = validatePlayIntegrityStructure(manifestWith(opaqueToken), "Stage 2");
     expect(out.token).toBe(opaqueToken.token);

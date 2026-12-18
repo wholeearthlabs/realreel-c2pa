@@ -1,6 +1,6 @@
 // Pins for the conformant (v2) CA hierarchy through the REAL c2pa-node
 // Reader, the exact library the production verifier runs. Three empirical
-// claims the cutover rests on:
+// claims the trust config rests on:
 //
 //   1. A mixed-curve chain (P-256 leaf under a P-384/SHA-384 root+ICA)
 //      with the CP §7.1.2 leaf extensions (certificatePolicies, AIA,

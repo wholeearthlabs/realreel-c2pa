@@ -47,7 +47,7 @@ describe("classifyStrictValidationStatus", () => {
     );
   });
 
-  it("maps untrusted followed by expired for the same signature → CERT_EXPIRED (c2pa-rs 0.91 order)", () => {
+  it("maps untrusted followed by expired for the same signature → CERT_EXPIRED", () => {
     const sig = "self#jumbf=/c2pa/urn:c2pa:a/c2pa.signature";
     expect(
       codeThrownBy([
@@ -195,7 +195,7 @@ describe("classifyStrictValidationStatus", () => {
       expect(detailOf([{ code: "signingCredential.expired", explanation: "certificate expired" }], UPLOAD)).toBe(
         "certificate expired",
       );
-      for (const url of ["", UPLOAD, "urn:c2pa:capture", "OCSP_RESPONSE"]) {
+      for (const url of ["", UPLOAD, "urn:c2pa:capture"]) {
         expect(detailOf([expired(url)], UPLOAD)).toBe("certificate expired");
       }
     });

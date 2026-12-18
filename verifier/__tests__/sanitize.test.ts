@@ -329,7 +329,7 @@ describe("sanitizeManifestStore", () => {
     expect(out.manifests["stage1"]?.signature_info.timestamp_authority).toBe("SSL.com TSA");
   });
 
-  describe("c2pa-rs 0.91 trust-list suffix", () => {
+  describe("c2pa-rs trust-list suffix", () => {
     const STAGE1_SIG = "self#jumbf=/c2pa/stage1/c2pa.signature";
     // A Stage-2 store whose parent's recorded results (device ingest) are
     // `recorded`, plus the verifier's own `deltas` for that parent.
@@ -351,7 +351,7 @@ describe("sanitizeManifestStore", () => {
       ).manifests["stage1"]?.signature_info.timestamp_authority ?? null;
     const trusted = (explanation: string) => ({ code: "timeStamp.trusted", url: STAGE1_SIG, explanation });
 
-    it("device-recorded results in 0.91's order (validated, then suffixed trusted)", () => {
+    it("device-recorded results in c2pa-rs's order (validated, then suffixed trusted)", () => {
       expect(
         stage1Tsa({
           success: [
@@ -362,7 +362,7 @@ describe("sanitizeManifestStore", () => {
       ).toBe("SSL.com TSA");
     });
 
-    it("a verifier on 0.91: the delta carries only the suffixed trusted entry", () => {
+    it("the verifier's delta carries only the suffixed trusted entry", () => {
       // c2pa-rs drops the verifier's own `validated` as a duplicate of the
       // recorded one (code+url+kind), leaving `trusted` alone in the delta,
       // which is scanned before the parent's recorded (here untrusted) results.

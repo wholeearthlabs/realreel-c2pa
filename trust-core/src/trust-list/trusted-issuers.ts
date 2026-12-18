@@ -95,8 +95,7 @@ export const TRUSTED_ISSUERS: ReadonlyArray<TrustedIssuer> = [
     // subject O = "Whole Earth Labs LLC". c2pa-rs surfaces the leaf cert's
     // subject O as `signature_info.issuer` (empirically pinned against
     // verifier/__tests__/fixtures/realreel-uploaded.jpg, a Pixel 10 capture).
-    // The pre-conformance hierarchy (bare O = "RealReel") is no longer
-    // trusted. The CNs are the two device leaf subjects the CA issues
+    // The CNs are the two device leaf subjects the CA issues
     // (ca/_shared/attestation/pki.ts).
     issuerMatch: "Whole Earth Labs LLC",
     commonNameMatch: ["RealReel iOS", "RealReel Android"],

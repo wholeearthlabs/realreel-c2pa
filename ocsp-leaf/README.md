@@ -138,10 +138,6 @@ The service account needs:
   named `projects/<project-number>/secrets/<name>`.
 - `roles/secretmanager.secretAccessor` on all three secrets above.
 
-Releases before 0.3.0 ignore `DATABASE_CA_CERT`. Before deploying 0.3.0 or
-later, add it to the running service with
-`gcloud run services update realreel-ocsp-leaf --update-secrets DATABASE_CA_CERT=<database-ca-secret>:latest`.
-
 **Rotating the relay secret** has no zero-downtime path, so order it to fail
 safe: add the new Secret Manager version, deploy the Worker's new secret first,
 then point this service at it. In between, leaf status answers `internalError`

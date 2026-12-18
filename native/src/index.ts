@@ -521,7 +521,6 @@ export interface SignC2PAUploadOptions {
    * window. iOS embeds an App Attest assertion ({@link AppAttestEnvelope});
    * Android a Play Integrity token ({@link PlayIntegrityEnvelope}). The
    * verifier validates the envelope and burns its single-use nonce.
-   * (Stage-1 capture no longer carries an attestation envelope.)
    */
   attestationEnvelope?: AttestationEnvelope;
 
@@ -580,8 +579,7 @@ export interface SignC2PAUploadOptions {
    * recorded results. RealReel's app always passes the bundle.
    *
    * Omitted / undefined → ingredient validation runs without trust
-   * verification (no trust codes recorded; pre-cutover manifests recorded
-   * untrusted certs here).
+   * verification (no trust codes recorded).
    */
   trustAnchorsPem?: string;
 }
@@ -843,8 +841,7 @@ export const PhotoAttest = {
    * server-issued single-use challenge. The returned assertion is embedded
    * into the upload C2PA manifest as `org.realreel.app_attest` (iOS) so the
    * verifier can prove the signing event came from an unmodified RealReel
-   * app on a hardware-attested device. (Capture no longer embeds attestation;
-   * the name is retained for the existing native bridge entry point.)
+   * app on a hardware-attested device.
    *
    * iOS: produces a CBOR-encoded `DCAppAttestService.generateAssertion`
    * blob. Local Secure-Enclave operation, no network required.

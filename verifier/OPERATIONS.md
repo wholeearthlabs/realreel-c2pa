@@ -147,7 +147,7 @@ vendor):
 5. Rebuild image, redeploy to Cloud Run. The trust bundle is image-baked — rotation = redeploy.
 6. Close the open GitHub issue (`label: trust-anchors`).
 
-Note: `trust-sources.yaml` no longer carries an `issuer_match` field. The cross-process trust metadata (`id`, `displayName`, `issuerMatch`, `rootCommonName`) lives in `@realreel/c2pa-trust-core`; the verifier's YAML now holds only the per-source server policy (`root_cert`, `verification_profile`, `revocation`). A rotated vendor chain can move its OCSP responder too: re-read the AIA hosts off a fresh sample capture and update `revocation.ocsp_hosts`, or every wrapped upload from that vendor fails `VERIFIER_UNAVAILABLE`.
+Note: the cross-process trust metadata (`id`, `displayName`, `issuerMatch`, `rootCommonName`) lives in `@realreel/c2pa-trust-core`; `trust-sources.yaml` holds only the per-source server policy (`root_cert`, `verification_profile`, `revocation`). A rotated vendor chain can move its OCSP responder too: re-read the AIA hosts off a fresh sample capture and update `revocation.ocsp_hosts`, or every wrapped upload from that vendor fails `VERIFIER_UNAVAILABLE`.
 
 **First real rotation rewrites this section as it happens** — these are sketches, not a proven playbook.
 

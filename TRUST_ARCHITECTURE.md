@@ -187,11 +187,9 @@ c2patool path/to/realreel-photo.jpg trust \
 A RealReel file carries two stacked manifests — a Stage 1 capture manifest (the
 `parentOf` ingredient) and a Stage 2 upload manifest (the active one). A trusted
 verify prints `validation_state: Trusted` for both. The RealReel C2PA root is on
-the public C2PA Trust List. Photos signed before the conformant-CA cutover chain
-to a legacy root that RealReel no longer trusts; it stays in this
-repository's history
-([`realreel-legacy/root.pem`](https://github.com/wholeearthlabs/realreel-c2pa/blob/2db2bae257a2903d91c930ee747feb3200d40a7c/verifier/trust-sources/realreel-legacy/root.pem))
-for inspecting them.
+the public C2PA Trust List. The earliest photos chain to another root, which
+RealReel doesn't trust
+([`realreel-legacy/root.pem`](https://github.com/wholeearthlabs/realreel-c2pa/blob/2db2bae257a2903d91c930ee747feb3200d40a7c/verifier/trust-sources/realreel-legacy/root.pem)).
 
 ## Multi-source trust
 
@@ -259,8 +257,7 @@ Stage 2 records the resize / compress / rotate applied at upload.
   app-integrity attestation is the honesty of that record plus the declared
   action list — a genuine build records truthfully; a forged record needs a
   forged build, which cannot mint a valid attestation envelope. Wrapping a
-  Pixel video needs a c2pa-rs 0.91+ signer (photo-attest >= 0.8.0): older
-  engines record a false bmff mismatch for it, which the gate rejects.
+  Pixel video needs photo-attest 0.8.0 or later.
 - **Platform asymmetry.** Android upload integrity uses a hardware-backed device
   verdict (STRONG); iOS attests app-binary integrity but has no equivalent
   device-state verdict.

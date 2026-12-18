@@ -392,10 +392,8 @@ describe("verify() end-to-end against real RealReel fixture (cont.)", () => {
   });
 
   it("accepts even when Stage 2's key belongs to a different user_id than the JWT (verifier is user-anonymous)", async () => {
-    // The user_id == JWT binding was dropped. The Stage 2 key's
-    // recorded owner differing from expectedUserId is no longer a rejection
-    // — Stage-2 attestation already forces own-key signing, and the
-    // verifier stays anonymous to the uploader.
+    // Stage-2 attestation already forces own-key signing, and the verifier
+    // stays anonymous to the uploader.
     vi.mocked(lookupSigningKeyRevocation).mockResolvedValue(
       defaultRevocationRow({ userId: "00000000-0000-0000-0000-000000000001" }),
     );
@@ -469,7 +467,7 @@ describe("verify() end-to-end against real RealReel fixture (cont.)", () => {
 
 describe("verify() — TSA-trust state surfaces in top-level validation_results", () => {
   // Regression guard for what makes sigTst2 validation actually
-  // load-bearing. c2pa-node v0.5.5 surfaces TSA chain-trust state at
+  // load-bearing. c2pa-node surfaces TSA chain-trust state at
   // `reader.json().validation_results.activeManifest` (top-level on
   // ManifestStore, NOT nested per-manifest):
   //   - success contains `timeStamp.trusted` when the TSA chain

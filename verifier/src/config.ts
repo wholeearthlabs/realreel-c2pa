@@ -234,10 +234,9 @@ function parseAttestationRequired(
   const raw = process.env.ATTESTATION_REQUIRED;
   // Fail CLOSED on ambiguity in production. ATTESTATION_REQUIRED is the
   // single most safety-critical setting: when lenient, the verifier accepts
-  // uploads carrying NO attestation. An unset or typo'd value used to fall
-  // through to lenient silently — so a forgotten env var or a shell typo
-  // ("ATTESTAION_REQUIRED", "True", "1") would boot production wide open.
-  // In production we therefore demand the literal "true" or "false"
+  // uploads carrying NO attestation. A forgotten env var or a typo
+  // ("ATTESTAION_REQUIRED", "True", "1") must not boot production wide open, so
+  // in production we demand the literal "true" or "false"
   // explicitly; anything else throws at startup so the operator must make a
   // conscious choice. Non-production keeps the lenient-by-default behavior
   // (local dev / the Makefile target leave it unset on purpose).

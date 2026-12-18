@@ -41,10 +41,9 @@ interface BuildStoreOpts {
 
 /**
  * Build a minimal ManifestStoreShape with whatever timestamp codes the
- * test wants in validation_results.activeManifest. The c2pa-node v0.5.5
- * structural pinning that matters here: validation_results lives at the
- * top of the store, NOT nested per-manifest. See verify.ts trustSettings
- * comment block + the "TSA-trust state surfaces" regression test.
+ * test wants in validation_results.activeManifest, which lives at the top
+ * of the store, NOT nested per-manifest (verify-realreel.test.ts, "TSA-trust
+ * state surfaces").
  */
 function buildStore(opts: BuildStoreOpts = {}): ManifestStoreShape {
   return {

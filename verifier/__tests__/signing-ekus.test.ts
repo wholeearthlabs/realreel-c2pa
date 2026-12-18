@@ -19,7 +19,8 @@ const nativeDir = resolve(import.meta.dirname, "../../native");
 // LFS-pulled fixtures may be pointer stubs (no `git lfs pull`) — skip then.
 const fixtureExists = await fixturePresent("c2pa-eku-capture.jpg");
 
-// The list this engine accepts by default. photo-attest's needs it spelled out.
+// The list c2pa-rs accepts by default. photo-attest's engine needs it spelled
+// out until it reaches c2pa-rs 0.92.
 const C2PA_RS_DEFAULT_EKUS = [
   "1.3.6.1.5.5.7.3.4", // id-kp-emailProtection
   "1.3.6.1.5.5.7.3.36", // id-kp-documentSigning
