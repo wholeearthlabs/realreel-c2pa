@@ -12,11 +12,22 @@ import type { LocationLevel, ManifestStoreShape } from "@realreel/c2pa-trust-cor
 import { evaluateCaptureForUpload, inventoryJpegMetadata } from "@realreel/c2pa-trust-core/upload";
 import piexif from "piexifjs";
 import sharp from "sharp";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { signGatedPhoto } from "../src/signer.js";
 import { signGatedVideo } from "../src/video.js";
 import { readVideoMetadata } from "../src/video-metadata.js";
-import { CHALLENGE, noDeadline, pixelOriginal, readStore, startTranscoder, testDeps } from "./support.js";
+import {
+  CHALLENGE,
+  noDeadline,
+  pixelOriginal,
+  readStore,
+  startTranscoder,
+  startTsa,
+  testDeps,
+} from "./support.js";
+
+const tsa = await startTsa();
+afterAll(() => tsa.server.close());
 
 const pairsDir = fileURLToPath(new URL("parity-pairs/", import.meta.url));
 const nativePixelUpload = fileURLToPath(
@@ -119,7 +130,7 @@ describe.each(pairs)("$name", ({ original, native }) => {
         challenge: CHALLENGE,
       },
       gateCapture(await readStore(bytes)),
-      await testDeps([undefined]),
+      await testDeps([tsa.url]),
     );
     const web = await declared(jpeg);
 
@@ -168,7 +179,7 @@ describe.each(localPairs.filter(videoOf))("%s", (name) => {
         challenge: CHALLENGE,
       },
       gateCapture(await readStore(readFileSync(path), mimeType)),
-      { ...(await testDeps([undefined])), transcoderUrl: transcoder.url },
+      { ...(await testDeps([tsa.url])), transcoderUrl: transcoder.url },
       noDeadline,
     ).finally(transcoder.close);
     const web = await declaredVideo(mp4);

@@ -41,8 +41,8 @@ export interface SignerDeps {
   maxClipSeconds: number;
   /** This service's version, signed into the claim. */
   version: string;
-  /** Overridden in tests. An undefined entry signs without a timestamp. */
-  timestampAuthorities?: readonly (string | undefined)[];
+  /** Overridden in tests. */
+  timestampAuthorities?: readonly string[];
 }
 
 export type Capture = Extract<CaptureGateResult, { ok: true }>;
@@ -149,6 +149,7 @@ export async function signGatedPhoto(
         challenge,
       }),
       original: { asset: { buffer: original.bytes, mimeType: "image/jpeg" }, title: original.title },
+      timestampOriginal: true,
       output: { buffer: photo.jpeg, mimeType: "image/jpeg" },
       trustConfig: deps.trustConfig,
       key: deps.key,

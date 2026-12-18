@@ -105,6 +105,7 @@ it("signs a video the verifier accepts, with its location removed", async () => 
   });
   expect(upload).toMatchObject({ thumbnail: { format: "image/jpeg" } });
   expect(upload.signature_info!.time).toBeTruthy();
+  expect(Object.keys(assertion(upload, "c2pa.time-stamp")!)).toEqual([parent]);
 
   const kept = await readVideoMetadata(signed.mp4);
   expect(kept).toMatchObject({

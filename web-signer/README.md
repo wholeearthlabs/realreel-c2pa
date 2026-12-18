@@ -5,9 +5,12 @@ key, so this service makes the upload (Stage 2) manifest instead of the phone.
 
 An original must pass the app's capture gate and the verifier's own checks. The
 service then applies the person's edits and signs a manifest that wraps the
-original and declares each one. It also signs the copies people share of a post,
-with a visible watermark, as an edit of the posted file. The
-[transcoder](../transcoder) makes the clip of a video and draws the watermark.
+original and declares each one. If the capture has no timestamp, the upload adds
+one, so the post outlives the camera's certificate.
+
+The service also signs the copies people share of a post, with a visible
+watermark, as an edit of the posted file. The [transcoder](../transcoder) makes
+the clip of a video and draws the watermark.
 
 ```mermaid
 flowchart TB
