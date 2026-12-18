@@ -34,6 +34,8 @@ it("describes each failed request in Sentry without its credentials", async () =
   const responses = await Promise.all([sign("user-1", "general"), sign("user-2", "precise")]);
   await app.close();
   storage.server.close();
+  // Events are built after the response is sent.
+  await Sentry.flush();
 
   expect(responses.map((response) => response.status)).toEqual([422, 422]);
   for (const [user, location] of [["user-1", "general"], ["user-2", "precise"]]) {
