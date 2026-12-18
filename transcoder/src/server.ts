@@ -3,20 +3,50 @@
 // deleted with the response. src/protocol.ts has the routes.
 
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type Http2Server, type Http2ServerRequest, type Http2ServerResponse } from "node:http2";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { stills, transcode, UnsupportedVideo } from "./ffmpeg.js";
-import { decodeHeader, encodeHeader, type Failure, type TranscodeRequest } from "./protocol.js";
+import {
+  decodeHeader,
+  encodeHeader,
+  type Failure,
+  type TranscodeRequest,
+  type WatermarkRequest,
+} from "./protocol.js";
+import { watermarkAssets } from "./watermark.js";
+import { UnsupportedPhoto, watermarkPhoto } from "./watermark-photo.js";
 
 // The 64 KB default holds a multi-gigabyte upload to a crawl.
 const WINDOW_BYTES = 16 * 1024 * 1024;
 
+const ROUTES = new Set(["POST /transcode", "POST /stills", "POST /watermark-photo"]);
+
+/** The request and the body's two parts, or a throw for a caller's mistake. */
+function readWatermarkRequest(header: unknown, body: Buffer): { request: WatermarkRequest; avatar: Buffer | null; photo: Buffer } {
+  const request = decodeHeader<WatermarkRequest>(header);
+  const { username, label, qrUrl, avatarBytes } = request;
+  const valid =
+    typeof username === "string" &&
+    /^@[\w.-]{1,59}$/.test(username) &&
+    (label === null || label === "photo" || label === "video") &&
+    (qrUrl === null || (typeof qrUrl === "string" && qrUrl.length <= 2048)) &&
+    Number.isInteger(avatarBytes) &&
+    avatarBytes >= 0 &&
+    avatarBytes < body.length;
+  if (!valid) throw new Error("bad watermark request");
+  return {
+    request,
+    avatar: avatarBytes > 0 ? body.subarray(0, avatarBytes) : null,
+    photo: body.subarray(avatarBytes),
+  };
+}
+
 async function handle(req: Http2ServerRequest, res: Http2ServerResponse): Promise<void> {
   const route = `${req.method} ${req.url}`;
-  if (route !== "POST /transcode" && route !== "POST /stills") {
+  if (!ROUTES.has(route)) {
     req.resume();
     res.writeHead(404).end();
     return;
@@ -37,11 +67,17 @@ async function handle(req: Http2ServerRequest, res: Http2ServerResponse): Promis
       files = [made.video, made.cover];
       const [videoBytes, coverBytes] = await sizes();
       result = { ...made.result, videoBytes, coverBytes };
-    } else {
+    } else if (route === "POST /stills") {
       const made = await stills(input, dir, gone.signal);
       files = [made.sheet];
       const [sheetBytes] = await sizes();
       result = { ...made.result, sheetBytes };
+    } else {
+      const { request, avatar, photo } = readWatermarkRequest(req.headers["x-request"], await readFile(input));
+      const made = await watermarkPhoto(photo, avatar, request, watermarkAssets(), dir, gone.signal);
+      files = [join(dir, "copy.jpg")];
+      await writeFile(files[0]!, made.jpeg);
+      result = { width: made.width, height: made.height, bytes: made.jpeg.length };
     }
     res.writeHead(200, { "x-result": encodeHeader(result) });
     for (const file of files) await pipeline(createReadStream(file), res, { end: false });
@@ -52,7 +88,7 @@ async function handle(req: Http2ServerRequest, res: Http2ServerResponse): Promis
     console.error(JSON.stringify({ severity: "ERROR", message: `${route}: ${error}` }));
     if (res.headersSent) return void res.stream.close();
     const failure: Failure = { error: error.slice(0, 1000) };
-    res.writeHead(e instanceof UnsupportedVideo ? 422 : 500, { "x-result": encodeHeader(failure) }).end();
+    res.writeHead(e instanceof UnsupportedVideo || e instanceof UnsupportedPhoto ? 422 : 500, { "x-result": encodeHeader(failure) }).end();
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

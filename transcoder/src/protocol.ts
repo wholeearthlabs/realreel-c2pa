@@ -1,9 +1,11 @@
-// What the web-signer and this service send each other. Both routes take a
-// video as the request body.
+// What the web-signer and this service send each other.
 //
-//   POST /transcode  x-request: TranscodeRequest
-//                    → x-result: TranscodeResult, body: the MP4, then the JPEG
-//   POST /stills     → x-result: StillsResult, body: one JPEG of all the stills
+//   POST /transcode        x-request: TranscodeRequest, body: a video
+//                          → x-result: TranscodeResult, body: the MP4, then the JPEG
+//   POST /stills           body: a video
+//                          → x-result: StillsResult, body: one JPEG of all the stills
+//   POST /watermark-photo  x-request: WatermarkRequest, body: the avatar, then a
+//                          posted JPEG → x-result: WatermarkResult, body: the JPEG
 //
 // A refusal is 422 and any other failure 500, with the reason in x-result.
 // Requests travel in a header because a URL ends up in request logs, and the
@@ -41,6 +43,24 @@ export interface StillsResult {
   /** Seconds between stills. */
   step: number;
   sheetBytes: number;
+}
+
+/** A shared copy's watermark (watermark.ts). */
+export interface WatermarkRequest {
+  /** "@name". */
+  username: string;
+  /** The post's "Photo of a photo" or "Video of a video" label, if it has one. */
+  label: "photo" | "video" | null;
+  /** The post's link, for the QR tile. Null leaves the tile off. */
+  qrUrl: string | null;
+  /** How many leading bytes of the body are the avatar. 0 draws the initial. */
+  avatarBytes: number;
+}
+
+export interface WatermarkResult {
+  width: number;
+  height: number;
+  bytes: number;
 }
 
 export interface Failure {

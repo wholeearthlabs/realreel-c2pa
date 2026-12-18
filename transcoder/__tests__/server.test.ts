@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect, type Http2Server } from "node:http2";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -11,6 +11,8 @@ import {
   type StillsResult,
   type TranscodeRequest,
   type TranscodeResult,
+  type WatermarkRequest,
+  type WatermarkResult,
 } from "../src/protocol.js";
 import { buildServer } from "../src/server.js";
 
@@ -186,4 +188,89 @@ it("refuses what isn't a video it can read", async () => {
   for (const body of [Buffer.from("not a video"), readFileSync(file("ac3.mp4"))]) {
     expect((await post("/transcode", body, request())).status).toBe(422);
   }
+});
+
+/** A Pixel photo as uploads post it: EXIF, XMP and a color profile, a C2PA
+ * manifest, and an HDR gain map that an MPF index points to. */
+const posted = () => readFileSync(new URL("../../verifier/__tests__/fixtures/pixel-uploaded.jpg", import.meta.url));
+
+/** The segments before the picture. */
+function headerSegments(jpeg: Buffer): Buffer[] {
+  const found: Buffer[] = [];
+  for (let at = 2; jpeg[at + 1] !== 0xda; at += 2 + jpeg.readUInt16BE(at + 2)) {
+    found.push(jpeg.subarray(at, at + 2 + jpeg.readUInt16BE(at + 2)));
+  }
+  return found;
+}
+
+/** Where MPF says the gain map starts, and the primary image's length. */
+function mpfIndex(jpeg: Buffer): { primaryLength: number; gainMapAt: number } {
+  const tiff = jpeg.indexOf("MPF\0") + 4;
+  const little = jpeg.toString("latin1", tiff, tiff + 2) === "II";
+  const u16 = (at: number) => (little ? jpeg.readUInt16LE(at) : jpeg.readUInt16BE(at));
+  const u32 = (at: number) => (little ? jpeg.readUInt32LE(at) : jpeg.readUInt32BE(at));
+  const ifd = tiff + u32(tiff + 4);
+  const entry = Array.from({ length: u16(ifd) }, (_, k) => ifd + 2 + k * 12).find((at) => u16(at) === 0xb002)!;
+  const images = tiff + u32(entry + 8);
+  return { primaryLength: u32(images + 4), gainMapAt: tiff + u32(images + 16 + 8) };
+}
+
+/** Stand-ins for the font and images, which aren't in this repository. */
+function watermarkAssets(): string {
+  const assets = file("assets");
+  mkdirSync(join(assets, "fonts"), { recursive: true });
+  mkdirSync(join(assets, "images"), { recursive: true });
+  const font = execFileSync("fc-match", ["-f", "%{file}", "sans:bold"]).toString();
+  copyFileSync(font, join(assets, "fonts/Satoshi-Bold.otf"));
+  ffmpeg("-f", "lavfi", "-i", "color=0xF4F0E8:s=1200x286", "-frames:v", "1", join(assets, "images/logo-on-dark.png"));
+  ffmpeg("-f", "lavfi", "-i", "color=0xFFD66E:s=64x64", "-frames:v", "1", join(assets, "images/label-warning.png"));
+  return assets;
+}
+
+it("draws the watermark on a photo and changes nothing else", async () => {
+  process.env.WATERMARK_ASSETS_DIR = watermarkAssets();
+  const photo = posted();
+  ffmpeg("-f", "lavfi", "-i", "color=red:s=96x96", "-frames:v", "1", file("avatar.png"));
+  const avatar = readFileSync(file("avatar.png"));
+  const request: WatermarkRequest = {
+    username: "@river.walks",
+    label: "photo",
+    qrUrl: "https://realreel.xyz/user/river.walks/1",
+    avatarBytes: avatar.length,
+  };
+  const { status, result, body } = await post<WatermarkResult>(
+    "/watermark-photo",
+    Buffer.concat([avatar, photo]),
+    request,
+  );
+  expect(status).toBe(200);
+  expect(result).toEqual({ width: 1080, height: 810, bytes: body.length });
+
+  // The metadata is kept but for the manifest, which the signer replaces.
+  const app = (jpeg: Buffer) =>
+    headerSegments(jpeg).filter((s) => s[1]! >= 0xe0 && s[1]! <= 0xef && !s.includes("MPF\0"));
+  expect(app(body)).toEqual(app(photo).filter((s) => s[1] !== 0xeb));
+  expect(app(photo).some((s) => s[1] === 0xeb)).toBe(true);
+
+  // The gain map is the same, and MPF still finds it.
+  const before = mpfIndex(photo);
+  const after = mpfIndex(body);
+  expect(body.subarray(after.gainMapAt).equals(photo.subarray(before.gainMapAt))).toBe(true);
+  expect(after.primaryLength).toBe(after.gainMapAt);
+
+  // Between the label chip at the top and the badge and QR code at the
+  // bottom, the picture is the same.
+  const row = 1080 * 3;
+  const [was, is] = [photo, body].map((jpeg) => {
+    const ppm = execFileSync("djpeg", ["-ppm"], { input: jpeg, maxBuffer: 16 * 1024 * 1024 });
+    return ppm.subarray(ppm.length - 810 * row);
+  });
+  expect(is.subarray(100 * row, 640 * row).equals(was.subarray(100 * row, 640 * row))).toBe(true);
+  expect(is.subarray(700 * row, 780 * row).equals(was.subarray(700 * row, 780 * row))).toBe(false);
+});
+
+it("refuses a photo that isn't a JPEG", async () => {
+  const request: WatermarkRequest = { username: "@river.walks", label: null, qrUrl: null, avatarBytes: 0 };
+  const { status } = await post("/watermark-photo", Buffer.from("not a photo"), request);
+  expect(status).toBe(422);
 });

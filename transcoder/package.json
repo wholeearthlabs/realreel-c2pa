@@ -25,9 +25,13 @@
   },
   "devDependencies": {
     "@types/node": "^24.19.1",
+    "@types/qrcode": "^1.5.6",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
     "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
   }
 }

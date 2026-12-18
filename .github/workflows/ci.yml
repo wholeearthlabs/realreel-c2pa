@@ -69,9 +69,14 @@ jobs:
       # The transcoder runs ffmpeg, and ffprobe is a hard dependency of the verifier: it
       # byte-probes the technical metadata of video uploads (see
       # src/derive-metadata.ts), and derive-metadata.test.ts probes a real MP4
-      # fixture. ubuntu-latest doesn't ship ffmpeg by default.
-      - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      # fixture. ubuntu-latest doesn't ship ffmpeg by default. The transcoder
+      # also draws watermarks with ImageMagick and libjpeg-turbo's tools, and
+      # its tests stand a system font in for the watermark's.
+      - name: Install ffmpeg, ImageMagick and libjpeg-turbo
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg imagemagick libjpeg-turbo-progs fontconfig fonts-dejavu-core
 
       # The crJSON conformance harness (verifier/src/harness/, tests in
       # verifier/__tests__/harness/) drives c2patool under libfaketime. Pin +
