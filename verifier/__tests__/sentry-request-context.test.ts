@@ -55,6 +55,8 @@ it("describes a failed request in Sentry without its credentials", async () => {
   });
   await app.close();
   storage.close();
+  // Events are built after the response is sent.
+  await Sentry.flush();
 
   expect(response.status).toBe(422);
   const events = sent.join();
