@@ -271,7 +271,7 @@
             "success": [
               {
                 "code": "timeStamp.trusted",
-                "explanation": "timestamp cert trusted: DigiCert SHA256 RSA4096 Timestamp Responder 2026 1, trust list: manifest_system_anchors",
+                "explanation": "timestamp cert trusted: DigiCert SHA256 RSA4096 Timestamp Responder 2026 1, trust list: system_anchors",
                 "url": "self#jumbf=/c2pa/urn:c2pa:f801a70c-9962-4fab-8879-f245e827e5a8/c2pa.signature"
               }
             ]
@@ -339,12 +339,12 @@
           },
           {
             "code": "timeStamp.trusted",
-            "explanation": "timestamp cert trusted: DigiCert SHA256 RSA4096 Timestamp Responder 2026 1, trust list: manifest_system_anchors",
+            "explanation": "timestamp cert trusted: DigiCert SHA256 RSA4096 Timestamp Responder 2026 1, trust list: system_anchors",
             "url": "self#jumbf=/c2pa/urn:c2pa:4c261ecf-28b4-43f7-9612-cc2081e5aa80/c2pa.signature"
           },
           {
             "code": "signingCredential.trusted",
-            "explanation": "signing certificate trusted, found in [manifest_system_anchors] trust anchors",
+            "explanation": "signing certificate trusted, found in [system_anchors] trust anchors",
             "url": "self#jumbf=/c2pa/urn:c2pa:4c261ecf-28b4-43f7-9612-cc2081e5aa80/c2pa.signature"
           },
           {
@@ -530,7 +530,7 @@
         "success": [
           {
             "code": "timeStamp.trusted",
-            "explanation": "timestamp cert trusted: DigiCert SHA256 RSA4096 Timestamp Responder 2026 1, trust list: manifest_system_anchors",
+            "explanation": "timestamp cert trusted: DigiCert SHA256 RSA4096 Timestamp Responder 2026 1, trust list: system_anchors",
             "url": "self#jumbf=/c2pa/urn:c2pa:f801a70c-9962-4fab-8879-f245e827e5a8/c2pa.signature"
           }
         ],

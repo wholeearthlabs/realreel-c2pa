@@ -150,7 +150,7 @@ export async function signGatedPhoto(
       }),
       original: { asset: { buffer: original.bytes, mimeType: "image/jpeg" }, title: original.title },
       output: { buffer: photo.jpeg, mimeType: "image/jpeg" },
-      trustAnchorsPem: deps.trustConfig.trustAnchorsBundle,
+      trustConfig: deps.trustConfig,
       key: deps.key,
     },
     deps.timestampAuthorities,

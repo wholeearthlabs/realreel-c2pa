@@ -91,9 +91,8 @@ ${excluded.map((e) => `//   - verifier/${e.root_cert} (${e.id})`).join("\n") || 
  * The client's trust pool — content-source CA roots plus TSA roots — as one
  * concatenated PEM bundle: the pool the Cloud Run verifier loads at boot,
  * minus entries the verifier trusts privately (\`client_bundle: false\`,
- * e.g. the general-purpose TSA roots that anchor RealReel's own timestamps
- * but are not on the C2PA TSA Trust List — the generator must not RECORD
- * trust for those).
+ * the general-purpose TSA roots that anchor the app's own timestamps but are
+ * not on the C2PA TSA Trust List).
  *
  * Pass as \`trustAnchorsPem\` to \`@realreel/photo-attest\`'s Stage-2 /
  * Update-Manifest sign calls (see that option's doc for the recorded

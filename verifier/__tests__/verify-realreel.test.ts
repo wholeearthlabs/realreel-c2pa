@@ -473,7 +473,7 @@ describe("verify() — TSA-trust state surfaces in top-level validation_results"
   // `reader.json().validation_results.activeManifest` (top-level on
   // ManifestStore, NOT nested per-manifest):
   //   - success contains `timeStamp.trusted` when the TSA chain
-  //     validates against trustAnchorsBundle.
+  //     validates against tsaAnchorsPem.
   //   - informational contains `timeStamp.untrusted` when the chain
   //     can't be rooted.
   // The asymmetry is what tells us tsaRoots are doing real work — and
@@ -487,8 +487,8 @@ describe("verify() — TSA-trust state surfaces in top-level validation_results"
   it("emits timeStamp.trusted in success when TSA roots are loaded; timeStamp.untrusted in informational when stripped", async () => {
     const { Reader } = await import("@contentauth/c2pa-node");
 
-    async function timestampCodes(bundle: string) {
-      const settings = buildVerifierSettings({ trustAnchorsBundle: bundle, ocspHosts: [] });
+    async function timestampCodes(trust: typeof trustConfig) {
+      const settings = buildVerifierSettings(trust);
       const reader = await Reader.fromAsset(
         { buffer: fixtureBytes, mimeType: "image/jpeg" },
         settings,
@@ -511,8 +511,8 @@ describe("verify() — TSA-trust state surfaces in top-level validation_results"
       };
     }
 
-    // WITH the full trust pool (signer roots + TSA roots): chain validates.
-    const withTsa = await timestampCodes(trustConfig.trustAnchorsBundle);
+    // WITH the TSA roots: chain validates.
+    const withTsa = await timestampCodes(trustConfig);
     expect(withTsa.success).toContain("timeStamp.trusted");
     expect(withTsa.success).toContain("timeStamp.validated");
     expect(withTsa.informational).not.toContain("timeStamp.untrusted");
@@ -522,8 +522,7 @@ describe("verify() — TSA-trust state surfaces in top-level validation_results"
     // c2pa-rs surfaces `timeStamp.untrusted` in informational and drops
     // `timeStamp.trusted` from success. Confirms our vendored
     // `c2pa-tsa/` + `c2pa-tsa-fallback/` PEMs are what carry the trust.
-    const signerOnly = trustConfig.sources.map((s) => s.rootCertPem.trim()).join("\n");
-    const withoutTsa = await timestampCodes(signerOnly);
+    const withoutTsa = await timestampCodes({ ...trustConfig, tsaAnchorsPem: "" });
     expect(withoutTsa.success).not.toContain("timeStamp.trusted");
     expect(withoutTsa.success).toContain("timeStamp.validated"); // hash binding still validates
     expect(withoutTsa.informational).toContain("timeStamp.untrusted");
@@ -545,15 +544,10 @@ describe("verify() — time-bound cert-validity gates (wire-up)", () => {
     vi.mocked(lookupSigningKeyRevocation).mockResolvedValue(defaultRevocationRow());
   });
 
-  it("Gate 1 fires when TSA roots are stripped from the trust pool (sigTst2 chain untrusted)", async () => {
-    // Same trick the TSA-trust regression test uses: rebuild the
-    // trustAnchorsBundle from signer roots only, dropping the TSA
-    // roots. c2pa-rs then emits timeStamp.untrusted in informational,
-    // which the untrusted-TSA-chain gate rejects as SIGNATURE_INVALID.
-    const signerOnly = trustConfig.sources
-      .map((s) => s.rootCertPem.trim())
-      .join("\n");
-    const noTsaTrust = { ...trustConfig, trustAnchorsBundle: signerOnly };
+  it("Gate 1 fires when no TSA roots are loaded (sigTst2 chain untrusted)", async () => {
+    // c2pa-rs then emits timeStamp.untrusted in informational, which the
+    // untrusted-TSA-chain gate rejects as SIGNATURE_INVALID.
+    const noTsaTrust = { ...trustConfig, tsaAnchorsPem: "" };
 
     await expect(
       verify({

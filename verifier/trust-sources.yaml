@@ -138,30 +138,29 @@ sources:
 # no lockstep with TRUSTED_ISSUERS in
 # @realreel/c2pa-trust-core.
 #
-# The loader concatenates these PEMs into the SAME `trustAnchorsBundle`
-# that becomes c2pa-node's single settings.trust.anchors[] entry. c2pa-rs uses
-# one trust pool for both signing-cert and TSA validation, so this is
-# the correct destination.
+# verify.ts loads these as c2pa-rs's `tsa` anchors and the roots above as its
+# `manifest` anchors. From c2pa-rs 0.91.9 a timestamp counts only against
+# `tsa` anchors. A signer is still checked against both until 0.92, so a root
+# here could also anchor one (see src/trust/types.ts).
 #
 # To rotate / update: replace the PEM file. To add a new TSA root: add
 # an entry below + commit the PEM. Either way, regenerate the client
 # bundle afterwards (`npm run codegen:trust-anchors` in trust-core/) —
-# TSA roots are part of the pool the client records ingredient
-# validation against.
+# the client records ingredient validation against these roots too.
 tsa_roots:
   - id: c2pa-tsa-list
-    name: C2PA TSA Trust List (incoming-validation only today)
+    name: C2PA TSA Trust List
     description: |
       The C2PA Conformance Programme's curated list of trusted RFC 3161
       Time-Stamp Authorities. Vendored byte-for-byte from upstream so a
       diff against the source is trivial to audit:
       https://github.com/c2pa-org/conformance-public/blob/main/trust-list/C2PA-TSA-TRUST-LIST.pem
-      (snapshot taken 2026-10-29).
+      (snapshot taken 2026-12-18).
 
       Includes: Google C2PA (Core + Pixel TSAs), DigiCert RSA4096/ECC
       P384 Root for C2PA G1, SSL.com C2PA RSA/ECC Root CA 2025, Trufo,
       Tauth, Irdeto, vivo, Huawei, Huanyu, Snowball, Encypher, TrustAsia,
-      Castlabs, NETLOCK.
+      Castlabs, NETLOCK, Samsung.
 
       Maintenance: the weekly audit-tsa-list workflow opens an issue when
       upstream changes; the refresh itself is manual (fetch, diff-to-audit,
@@ -180,63 +179,50 @@ tsa_roots:
       We keep the verbatim upstream form here because byte-identical
       mirroring is more valuable than c2patool ergonomics.
 
-      Used today for: validating sigTst2 tokens that arrive embedded in
-      manifests we receive but didn't sign (e.g. wrap-mode Pixel
-      parents — Pixel's Stage 1 carries its own sigTst2 timestamped by
-      Google's C2PA TSA whose root lives in this list). Both the
-      server-side verifier AND the client consult it: the client passes
-      the generated trust-core bundle (which includes this file) into
-      photo-attest at Stage-2 sign time, so the parent-ingredient
-      validation c2pa-rs records into the signed manifest sees the same
-      TSA pool.
-
-      NOT yet used for: validating sigTst2 tokens our own client emits.
-      We attempted to wire our client to SSL.com's free C2PA-conformant
-      TSA (api.c2patool.io) which IS on this list, but it returns
-      tokens missing the SSL.com C2PA TSA ICA E1 intermediate which
-      isn't published anywhere we can discover. Reopen when SSL.com
-      fixes their chain or when another free C2PA-conformant TSA
-      becomes available. See the app's TSA client header comment for
-      context.
+      Used for:
+        - Timestamps on captures we receive but didn't sign: Pixel's
+          Stage 1 is stamped by Google's C2PA TSA.
+        - Timestamps on what the web-signer signs, which asks SSL.com's
+          C2PA service (https://ts-c2pa.ssl.com/ecc) first.
+      The client consults it too: the client passes the generated
+      trust-core bundle (which includes this file) into photo-attest at
+      Stage-2 sign time, so the parent-ingredient validation c2pa-rs
+      records into the signed manifest sees the same list.
     root_cert: trust-sources/c2pa-tsa/c2pa-tsa-trust-list.pem
 
-  - id: c2pa-tsa-fallback
-    name: General-purpose TSA roots (used for our own emitted timestamps)
+  - id: digicert-tsa
+    name: DigiCert Trusted Root G4
     description: |
-      Despite the "-fallback" id (kept stable; this dir was originally
-      conceived as a degraded-mode backstop to a C2PA-conformant
-      primary), these are CURRENTLY the roots anchoring all sigTst2
-      tokens our client emits. We use DigiCert + SSL.com general-
-      purpose TSAs because no free C2PA-conformant TSA has a working
-      end-to-end chain today.
+      Anchors http://timestamp.digicert.com: the app's first choice, and
+      the web-signer's backup when SSL.com's C2PA service is down.
 
-      Bundled roots:
-        - DigiCert Trusted Root G4
-          → anchors http://timestamp.digicert.com (PRIMARY in the app's TSA client)
-        - SSL.com Root Certification Authority RSA
-          → anchors http://ts.ssl.com (FALLBACK in the app's TSA client)
+      Not on the C2PA TSA Trust List, so validators that use only that
+      list read these timestamps as untrusted. The web-signer records
+      them as trusted when it signs over a capture or post that carries
+      one; the app doesn't (see client_bundle below).
 
-      Trade-off: assets timestamped by these TSAs are valid under OUR
-      verifier (we control this trust pool) but third-party C2PA
-      verifiers (Content Credentials Verify, etc.) won't trust them
-      because the chains terminate in general-purpose roots, not C2PA-
-      program-specific roots. Acceptable today because no third party
-      validates RealReel content. Revisit when api.c2patool.io's chain
-      is complete or when another free C2PA-conformant endpoint
-      appears.
+      Maintenance: rotate when DigiCert publishes a new root (valid
+      through 2038).
+    root_cert: trust-sources/c2pa-tsa-fallback/digicert-trusted-root-g4.pem
+    # Kept out of the generated CLIENT bundle, which feeds the app's
+    # RECORDED ingredient validation: the app records these stamps as
+    # untrusted, and the verifier still accepts them via this entry.
+    client_bundle: false
 
-      The app's TSA client emits a Sentry warning whenever the SSL.com
-      fallback chain engages so we can monitor DigiCert health.
+  - id: c2pa-tsa-fallback
+    name: SSL.com Root Certification Authority RSA
+    description: |
+      Anchors http://ts.ssl.com, SSL.com's general-purpose TSA: the app's
+      FALLBACK when DigiCert is down. The app's TSA client emits a Sentry
+      warning whenever it engages. Not on the C2PA TSA Trust List; don't
+      confuse it with SSL.com's C2PA service, whose root is.
 
-      Maintenance: rotate when DigiCert or SSL.com publishes new roots
-      (both currently valid through ~2038-2041).
+      Remove it only once no supported app version stamps with
+      ts.ssl.com, or uploads that do are rejected.
+
+      Maintenance: rotate when SSL.com publishes a new root (valid
+      through 2041).
     root_cert: trust-sources/c2pa-tsa-fallback/fallback-tsa-roots.pem
-    # Excluded from the generated CLIENT bundle: these roots are this
-    # verifier's PRIVATE acceptance policy for our own general-purpose
-    # sigTst2 tokens. The client bundle feeds the generator's RECORDED
-    # ingredient validation — a conformance-visible artifact that must not
-    # assert timeStamp.trusted for TSAs off the C2PA TSA Trust List. The
-    # client instead records these stamps as untrusted (honest: real
-    # timestamp, non-program TSA); the verifier still accepts them via
-    # this entry.
+    # This verifier's PRIVATE acceptance policy: nothing we sign records
+    # trust for this root.
     client_bundle: false

@@ -11,15 +11,15 @@
 //   - verifier/trust-sources/proofmode/root.pem (proofmode)
 //   - verifier/trust-sources/c2pa-tsa/c2pa-tsa-trust-list.pem (c2pa-tsa-list)
 // Excluded (client_bundle: false — verifier-private, see the YAML entry):
+//   - verifier/trust-sources/c2pa-tsa-fallback/digicert-trusted-root-g4.pem (digicert-tsa)
 //   - verifier/trust-sources/c2pa-tsa-fallback/fallback-tsa-roots.pem (c2pa-tsa-fallback)
 
 /**
  * The client's trust pool — content-source CA roots plus TSA roots — as one
  * concatenated PEM bundle: the pool the Cloud Run verifier loads at boot,
  * minus entries the verifier trusts privately (`client_bundle: false`,
- * e.g. the general-purpose TSA roots that anchor RealReel's own timestamps
- * but are not on the C2PA TSA Trust List — the generator must not RECORD
- * trust for those).
+ * the general-purpose TSA roots that anchor the app's own timestamps but are
+ * not on the C2PA TSA Trust List).
  *
  * Pass as `trustAnchorsPem` to `@realreel/photo-attest`'s Stage-2 /
  * Update-Manifest sign calls (see that option's doc for the recorded
@@ -597,4 +597,21 @@ eC5jZ2k/Y2E9ZWNjYzJwYXJvb3RjYWcyMBcGA1UdIAQQMA4wDAYKKwYBBAGD6F4B
 ATAKBggqhkjOPQQDAwNpADBmAjEA0ejq4UgkDw39zAmuA2wu/iGasmvf9TA6MhdR
 b/GT6MVmss7pVXR97UoRJL4vY2UnAjEA0QsC+wkL1f79zJXwBvtDLT62nAl+Q9Y1
 sQY6c/JSJwhfp7AjdVQB3pjkW2agVu3m
+-----END CERTIFICATE-----
+
+Subject	CN=Samsung C2PA Root CA G1, O=Samsung Electronics Co., Ltd., C=KR
+-----BEGIN CERTIFICATE-----
+MIICUzCCAdmgAwIBAgIUXYQuBuXdYI7lHAxAHCcQPNLbvUYwCgYIKoZIzj0EAwMw
+VzELMAkGA1UEBhMCS1IxJjAkBgNVBAoMHVNhbXN1bmcgRWxlY3Ryb25pY3MgQ28u
+LCBMdGQuMSAwHgYDVQQDDBdTYW1zdW5nIEMyUEEgUm9vdCBDQSBHMTAeFw0yNjEw
+MjYwODI2MzBaFw00NjEwMjYwODI2MzBaMFcxCzAJBgNVBAYTAktSMSYwJAYDVQQK
+DB1TYW1zdW5nIEVsZWN0cm9uaWNzIENvLiwgTHRkLjEgMB4GA1UEAwwXU2Ftc3Vu
+ZyBDMlBBIFJvb3QgQ0EgRzEwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAAQKoAWtthbv
+aezZVGq//i5MADN5FbBoMmmzt48j2zbNiLVKZ83zrlimCmgW9jLUbC1KTMtz7XEE
+GKsdADE92gyWLceNJMEzVv8ZYV1lQfFlBZTJdwZ+9/cnIODo8S6ubeSjZjBkMBIG
+A1UdEwEB/wQIMAYBAf8CAQIwDgYDVR0PAQH/BAQDAgEGMB0GA1UdDgQWBBT1OqZ3
+1TlXJV9yI+zIpgq43qZbmDAfBgNVHSMEGDAWgBT1OqZ31TlXJV9yI+zIpgq43qZb
+mDAKBggqhkjOPQQDAwNoADBlAjAlw7I2OKSx3Rlg/G0eAr22h01Yjs9myWE54q9z
+90s734WjMmAPH6Q8civjRsm2FbgCMQCi0Glq+IS0sINBpSFXKA8tY7D7O3ZIkDPW
+5McRmLTjdqTJbGhOWCPqObOM4GQE55M=
 -----END CERTIFICATE-----`;

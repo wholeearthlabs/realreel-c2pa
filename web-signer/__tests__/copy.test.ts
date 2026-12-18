@@ -8,8 +8,10 @@ import { buildServer } from "../src/server.js";
 import { signPhoto, type SignerDeps, type SignPhotoRequest } from "../src/signer.js";
 import {
   CHALLENGE,
+  fixture,
   makeCapture,
   readStore,
+  recordedTrust,
   serve,
   startTranscoder,
   startTsa,
@@ -20,6 +22,7 @@ import {
 } from "./support.js";
 
 const POST = "/storage/v1/object/public/media/user-1/1800000000000.jpg";
+const APP_POST = "/storage/v1/object/public/media/user-1/1800000000002.jpg";
 const POSTER = "/storage/v1/object/public/media/user-1/1800000000001_thumb.jpg";
 const { secret, tokenKey } = testConfig.watermark!;
 
@@ -41,6 +44,7 @@ beforeAll(async () => {
   deps = { ...(await testDeps([tsa.url])), transcoderUrl: transcoder.url };
   const posted = await signPhoto(upload(await makeCapture(), "1800000000000.jpg"), deps);
   files.set(POST, posted.jpeg);
+  files.set(APP_POST, fixture("realreel-uploaded.jpg"));
   files.set(POSTER, await sharp({ create: { width: 64, height: 64, channels: 3, background: "gray" } }).jpeg().toBuffer());
   const config = { ...testConfig, assetStorageHostAllowlist: new Set([new URL(storage.url).host]) };
   app = buildServer(config, deps);
@@ -97,6 +101,11 @@ it("signs a copy of a post as an edit of it, which can't be posted", async () =>
   expect(active.ingredients).toMatchObject([{ title: "1800000000000.jpg", relationship: "parentOf" }]);
   await expect(verifyUpload(copy, "none", deps)).rejects.toThrow();
   await expect(signPhoto(upload(copy, "again.jpg"), deps)).rejects.toMatchObject({ code: "EDITED" });
+});
+
+it("records the timestamp DigiCert gave an app's post as trusted", async () => {
+  const answer = await ask(copyRequest(APP_POST));
+  expect(await recordedTrust(answer.rawPayload)).toEqual(["signingCredential.trusted", "timeStamp.trusted"]);
 });
 
 it("streams progress, then the copy", async () => {

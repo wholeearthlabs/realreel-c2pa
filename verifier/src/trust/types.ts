@@ -56,15 +56,7 @@ export interface TrustSource extends TrustSourceConfig {
  * `tsa_roots:` array. A TSA root is NOT a content issuer — it only validates
  * RFC 3161 timestamp tokens (sigTst2) embedded in COSE signatures, so it has
  * no verification_profile and no TRUSTED_ISSUERS
- * lockstep. Its PEM is concatenated into the SAME `trustAnchorsBundle`
- * c2pa-node consumes (c2pa-rs uses one trust pool for both signing-cert and
- * TSA validation).
- *
- * The bundled list is typically the full C2PA TSA Trust List
- * (https://github.com/c2pa-org/conformance-public/blob/main/trust-list/C2PA-TSA-TRUST-LIST.pem)
- * — wider than what we emit (DigiCert + SSL.com), but harmless since we still
- * only sign through our two providers, and it future-proofs against C2PA
- * adding more vetted TSAs.
+ * lockstep. Its PEM goes into `tsaAnchorsPem`, apart from the signers' roots.
  */
 export interface TsaRootConfig {
   id: string;
@@ -90,23 +82,26 @@ export interface TrustConfig {
   /** TSA roots from trust-sources.yaml's `tsa_roots:` (post-load). */
   tsaRoots: TsaRoot[];
 
-  /** Concatenated PEM bundle for c2pa-node's settings.trust.trust_anchors:
-   *  signer roots AND TSA roots. Pooling is forced — c2pa-rs uses one pool
-   *  for both and offers no separate TSA anchor setting (checked against
-   *  c2pa-node 0.8.0 / c2pa-rs 0.90.1).
+  /** Every source's root, as one PEM bundle: the anchors that may vouch for a
+   *  claim's signer. */
+  signerAnchorsPem: string;
+
+  /** Every TSA root, as one PEM bundle: the anchors that may vouch for a
+   *  timestamp. Kept apart because c2pa-rs 0.91.9 and later checks a timestamp
+   *  against TSA anchors alone.
    *
-   *  ⚠️ RESIDUAL + MITIGATION: chain validation alone would accept a
-   *  manifest chaining to a pooled TSA root (DigiCert, SSL.com) as readily
+   *  ⚠️ RESIDUAL + MITIGATION: the reverse doesn't hold before c2pa-rs 0.92,
+   *  which checks a signer against every anchor. Chain validation alone would
+   *  accept a manifest chaining to a TSA root (DigiCert, SSL.com) as readily
    *  as one chaining to a camera root. The POLICY layer scopes each
    *  anchor's role — active manifest must resolve to a `realreel` or
    *  `realreel_web` source (force-wrap) and the capture to a capture-capable source
    *  (enforceParentTrustSource); both keyed on an EXACT match of the leaf's
-   *  organization (TRUSTED_ISSUERS), which a cert from another pooled CA
+   *  organization (TRUSTED_ISSUERS), which a cert from another anchor's CA
    *  meets only if that CA vetted an organization with exactly that legal
    *  name. With NETWORK_REVOCATION=true, a third-party capture must also
-   *  get a fetched notRevoked from its own source's OCSP responder. If
-   *  c2pa-rs grows a distinct TSA anchor setting, split this bundle. */
-  trustAnchorsBundle: string;
+   *  get a fetched notRevoked from its own source's OCSP responder. */
+  tsaAnchorsPem: string;
 
   /** Set of source ids whose PEM loaded successfully. Read by
    * identifyTrustSource() on every /verify request — pre-computed so it isn't

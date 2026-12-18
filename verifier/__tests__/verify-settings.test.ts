@@ -17,8 +17,8 @@ const NO_HOSTS: TrustConfig = {
   sources: [],
   tsaRoots: [],
   loadedIds: new Set(),
-  trustAnchorsBundle:
-    "-----BEGIN CERTIFICATE-----\nMIIBdummy\n-----END CERTIFICATE-----\n",
+  signerAnchorsPem: "-----BEGIN CERTIFICATE-----\nMIIBsigner\n-----END CERTIFICATE-----",
+  tsaAnchorsPem: "-----BEGIN CERTIFICATE-----\nMIIBtsa\n-----END CERTIFICATE-----",
   ocspHosts: [],
 };
 const PIXEL_HOSTS: TrustConfig = {
@@ -65,20 +65,26 @@ describe("verifier c2pa settings", () => {
     expect(parse(buildVerifierSettings(NO_HOSTS)).verify.verify_timestamp_trust).toBe(true);
   });
 
-  it("pins the trust block: our bundle as the one anchor set, plus the EKU list", () => {
-    // c2pa-rs 0.91 shape. A dropped entry fails closed: without the anchors
-    // every manifest reads signingCredential.untrusted; without the EKU list a
-    // leaf carrying only C2PA claim-signing / document-signing EKUs reads
+  it("pins the trust block: signer and timestamp anchors apart, plus the EKU list", () => {
+    // c2pa-rs 0.91 shape. A dropped entry fails closed: without the signer
+    // anchors every manifest reads signingCredential.untrusted, and without
+    // the timestamp ones every timestamp reads untrusted; without the EKU list
+    // a leaf carrying only C2PA claim-signing / document-signing EKUs reads
     // .invalid.
     const ekus = C2PA_SIGNING_EKU_CONFIG;
     const settings = parse(buildVerifierSettings(NO_HOSTS));
     expect(settings.trust).toEqual({
       anchors: [
         {
-          trust_anchors: NO_HOSTS.trustAnchorsBundle,
-          trust_uri: "manifest_system_anchors",
+          trust_anchors: NO_HOSTS.signerAnchorsPem,
+          trust_uri: "system_anchors",
           trust_kind: "manifest",
           trust_config: ekus,
+        },
+        {
+          trust_anchors: NO_HOSTS.tsaAnchorsPem,
+          trust_uri: "system_anchors",
+          trust_kind: "tsa",
         },
       ],
       trust_config: ekus,

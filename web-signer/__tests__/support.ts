@@ -55,9 +55,11 @@ export const testConfig: Config = {
 /** For work that has no deadline. */
 export const noDeadline = new AbortController().signal;
 
-/** A Pixel photo with an HDR gain map and GPS. */
-export const pixelOriginal = () =>
-  readFileSync(here("../../verifier/__tests__/fixtures/pixel-og.jpg"));
+export const fixture = (name: string) =>
+  readFileSync(here(`../../verifier/__tests__/fixtures/${name}`));
+
+/** A Pixel photo with an HDR gain map and GPS, whose certificate has expired. */
+export const pixelOriginal = () => fixture("pixel-og.jpg");
 
 const certs = mkdtempSync(join(tmpdir(), "web-signer-certs-"));
 execFileSync(here("../scripts/make-test-certs.sh"), [certs]);
@@ -74,7 +76,8 @@ export async function testDeps(timestampAuthorities: SignerDeps["timestampAuthor
   return {
     trustConfig: {
       ...trustConfig,
-      trustAnchorsBundle: `${trustConfig.trustAnchorsBundle}\n${root}`,
+      signerAnchorsPem: `${trustConfig.signerAnchorsPem}\n${root}`,
+      tsaAnchorsPem: `${trustConfig.tsaAnchorsPem}\n${root}`,
     },
     networkRevocation: false,
     key: await fileKey(""),
@@ -398,6 +401,18 @@ export async function readStore(
 ): Promise<ManifestStoreShape> {
   const reader = await Reader.fromAsset({ buffer: bytes, mimeType });
   return reader!.json() as unknown as ManifestStoreShape;
+}
+
+/** What a signed file records about the timestamp and certificate of the file it
+ * was made from. Read with no anchors, so a trusted code can only be recorded. */
+export async function recordedTrust(bytes: Buffer): Promise<string[]> {
+  const store = await readStore(bytes);
+  const [parent] = store.manifests![store.active_manifest!]!.ingredients!;
+  const { success = [], informational = [], failure = [] } = parent!.validation_results!.activeManifest!;
+  return [...success, ...informational, ...failure]
+    .map(({ code }) => code)
+    .filter((code) => /^(timeStamp|signingCredential)\.(un)?trusted$|\.expired$/.test(code))
+    .sort();
 }
 
 /** The verifier's full verdict on an upload, with its database lookups stubbed.

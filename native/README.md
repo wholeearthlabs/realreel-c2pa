@@ -142,11 +142,12 @@ two in lockstep.
   `Configurations/Base.xcconfig` (`C2PA_VERSION`) and c2pa-android's
   `library/gradle.properties` (`c2paVersion`).
 
-### Migrating to c2pa-rs 0.92 (required before any bump past 0.91)
+### Migrating to c2pa-rs 0.92 (required before any bump past 0.91.8)
 
 c2pa-rs 0.92 (scheduled mid-November 2026) removes two things this module still
 uses, and neither removal fails loudly. Do both, in lockstep, on the bump that
-crosses 0.92.
+crosses 0.92. A bump to 0.91.9 or 0.91.10 already needs the two anchor entries
+in step 2 below.
 
 #### Trust anchors → `trust.anchors[]`
 
@@ -166,24 +167,31 @@ When a c2pa-swift / c2pa-android release moves to c2pa-rs ≥ 0.92:
    `from_string` → the anchors get `test_load_trust` / `validate()`). If it
    doesn't, keep the bad-pool fallback honest another way first, e.g. parse the
    pool natively.
-2. Switch both platforms, in lockstep, to the shape 0.91 derives from the legacy
-   field:
+2. Switch both platforms, in lockstep, to the shape the verifier's
+   `trustSettings` writes:
 
    ```json
-   "trust": { "trust_config": "<EKU list>", "anchors": [ { "trust_kind": "manifest", "trust_uri": "system_anchors", "trust_anchors": "<PEM pool>" } ] }
+   "trust": {
+     "trust_config": "<EKU list>",
+     "anchors": [
+       { "trust_kind": "manifest", "trust_uri": "system_anchors", "trust_anchors": "<CA roots>", "trust_config": "<EKU list>" },
+       { "trust_kind": "tsa", "trust_uri": "system_anchors", "trust_anchors": "<TSA roots>" }
+     ]
+   }
    ```
 
    - Keep `trust_config` (`TRUST_SETTINGS_JSON`, also in the base settings):
      c2pa-rs clears its built-in EKU list when it loads settings, so dropping it
      records a ProofMode-style parent as `signingCredential.invalid`.
-   - Keep one `manifest` entry for the whole pool: the TSA check pools anchors of
-     every kind, but OCSP responder chaining reads `manifest` only.
+   - Keep the two entries apart: from 0.91.9 a timestamp is checked against
+     `tsa` anchors alone, and from 0.92 a signer against `manifest` ones.
+     `CLIENT_TRUST_ANCHORS_PEM` is one bundle, so trust-core has to export the
+     two halves first.
 3. Device-test both platforms: a Stage-2 upload's recorded ingredient shows
    `signingCredential.trusted` and `timeStamp.trusted` (`untrusted` means the
    anchors didn't load), and a dev build fed a truncated PEM as
    `trustAnchorsPem` still signs and logs `trust-anchor settings load failed`.
-4. Update this section, both `settingsWithTrustAnchors` comments, and the
-   verifier's `buildVerifierSettings`, which the native shape mirrors.
+4. Update this section and both `settingsWithTrustAnchors` comments.
 
 #### Thread-local settings → explicit contexts
 

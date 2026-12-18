@@ -17,7 +17,7 @@ import piexif from "piexifjs";
 import type { Config } from "./config.js";
 import { SignerError } from "./errors.js";
 import { buildCopyManifest } from "./manifest.js";
-import { COPY_TIMESTAMP_AUTHORITIES, signManifest } from "./sign-manifest.js";
+import { signManifest } from "./sign-manifest.js";
 import type { SignerDeps } from "./signer.js";
 import { downloadOriginal, parseStorageUrl } from "./storage.js";
 import { watermarkPhoto } from "./transcoder.js";
@@ -205,10 +205,10 @@ export async function makeCopy(
         output: { buffer: drawn, mimeType: "image/jpeg" },
         // The default 1024 would add about 180 KB.
         thumbnailLongEdge: 256,
-        trustAnchorsPem: deps.trustConfig.trustAnchorsBundle,
+        trustConfig: deps.trustConfig,
         key: deps.key,
       },
-      deps.timestampAuthorities ?? COPY_TIMESTAMP_AUTHORITIES,
+      deps.timestampAuthorities,
     );
     return { jpeg, signed: true, title };
   } catch (e) {

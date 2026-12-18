@@ -1,23 +1,25 @@
-import {
-  Builder,
-  CallbackSigner,
-  Context,
-  type DestinationBufferAsset,
-  type Settings,
-} from "@contentauth/c2pa-node";
+import { Builder, CallbackSigner, type DestinationBufferAsset } from "@contentauth/c2pa-node";
 import type { Manifest } from "@contentauth/c2pa-types";
 import { WEB_UPLOAD_LABEL } from "@realreel/c2pa-trust-core";
-import { C2PA_SIGNING_EKU_CONFIG, type MediaAsset } from "@realreel/verifier/original";
+import {
+  pemBundle,
+  trustSettings,
+  type MediaAsset,
+  type TrustConfig,
+} from "@realreel/verifier/original";
 import * as Sentry from "@sentry/node";
 import { COVER_RESOURCE } from "./manifest.js";
 import type { SigningKey } from "./signing-key.js";
 
-/** Tried in order, as the app does (both roots are in the verifier's trust pool). */
-export const TIMESTAMP_AUTHORITIES = ["http://timestamp.digicert.com", "http://ts.ssl.com"];
+/** Tried in order. SSL.com's C2PA service is on the C2PA TSA list, so other
+ * validators still trust a signature it stamped once the certificate lapses.
+ * DigiCert's general service isn't. */
+const TIMESTAMP_AUTHORITIES = ["https://ts-c2pa.ssl.com/ecc", "http://timestamp.digicert.com"];
 
-/** For shared copies, which other validators open long after the certificate
- * lapses: SSL.com's is on the C2PA TSA list. */
-export const COPY_TIMESTAMP_AUTHORITIES = ["https://ts-c2pa.ssl.com/ecc", "http://timestamp.digicert.com"];
+/** Whose timestamps on the original a claim may record as trusted: the C2PA TSA
+ * list's and DigiCert's. The verifier also accepts SSL.com's general service,
+ * for the app's uploads. */
+const RECORDED_TSA_ROOTS = new Set(["c2pa-tsa-list", "digicert-tsa"]);
 
 // The engine's HTTP client has no timeout, so a stalled authority would
 // otherwise hold the request instead of falling through to the next.
@@ -36,7 +38,7 @@ export interface SignRequest {
   cover?: Buffer;
   /** Long edge of the claim thumbnail the engine makes. Its default is 1024. */
   thumbnailLongEdge?: number;
-  trustAnchorsPem: string;
+  trustConfig: TrustConfig;
   key: SigningKey;
 }
 
@@ -72,13 +74,14 @@ export async function signManifest(
 class KeyFailure extends Error {}
 
 async function signOnce(
-  { manifest, original, output, cover, thumbnailLongEdge, trustAnchorsPem, key }: SignRequest,
+  { manifest, original, output, cover, thumbnailLongEdge, trustConfig, key }: SignRequest,
   chainPem: Buffer,
   timestampAuthority: string | undefined,
 ): Promise<Buffer> {
-  const builder = await Builder.withJsonAsync(
+  // Deprecated, but a Context drops timestamp anchors until c2pa-node 0.12.4.
+  const builder = Builder.withJson(
     manifest,
-    new Context(signingSettings(trustAnchorsPem, timestampAuthority, thumbnailLongEdge)),
+    signingSettings(trustConfig, timestampAuthority, thumbnailLongEdge),
   );
   // Adds c2pa.opened for the parent.
   builder.setIntent("edit");
@@ -110,27 +113,27 @@ async function signOnce(
   return destination.buffer;
 }
 
-// Same values as the native modules' SIGN_SETTINGS_JSON. The type leaves out
-// settings the engine does read.
+// Same values as the native modules' SIGN_SETTINGS_JSON.
 function signingSettings(
-  trustAnchors: string,
+  { signerAnchorsPem, tsaRoots }: TrustConfig,
   timestampAuthority: string | undefined,
   thumbnailLongEdge: number | undefined,
-): Settings {
-  const settings = {
-    trust: { trustAnchors, trustConfig: C2PA_SIGNING_EKU_CONFIG },
-    core: { allowedNetworkHosts: timestampAuthority ? [timestampAuthority] : [] },
+): string {
+  const tsaAnchorsPem = pemBundle(tsaRoots.filter(({ id }) => RECORDED_TSA_ROOTS.has(id)));
+  return JSON.stringify({
+    trust: trustSettings({ signerAnchorsPem, tsaAnchorsPem }),
+    core: { allowed_network_hosts: timestampAuthority ? [timestampAuthority] : [] },
     verify: {
-      verifyTrust: true,
-      verifyTimestampTrust: true,
-      verifyAfterSign: false,
-      remoteManifestFetch: false,
-      ocspFetch: false,
+      verify_trust: true,
+      verify_timestamp_trust: true,
+      verify_after_sign: false,
+      remote_manifest_fetch: false,
+      ocsp_fetch: false,
     },
     builder: {
-      autoTimestampAssertion: { enabled: false },
-      thumbnail: { enabled: true, ...(thumbnailLongEdge ? { longEdge: thumbnailLongEdge } : {}) },
-      createdAssertionLabels: [
+      auto_timestamp_assertion: { enabled: false },
+      thumbnail: { enabled: true, ...(thumbnailLongEdge ? { long_edge: thumbnailLongEdge } : {}) },
+      created_assertion_labels: [
         "c2pa.actions",
         "c2pa.ingredient",
         "c2pa.thumbnail.claim",
@@ -140,10 +143,9 @@ function signingSettings(
         "org.realreel.upload",
         WEB_UPLOAD_LABEL,
       ],
-      actions: { allActionsIncluded: true },
+      actions: { all_actions_included: true },
     },
-  };
-  return settings as unknown as Settings;
+  });
 }
 
 function withTimeout<T>(work: Promise<T>): Promise<T> {
