@@ -100,7 +100,7 @@ export async function enforceOriginal(args: {
   if (source.revocation && fetchesOcsp(trustConfig, networkRevocation)) {
     const online = await readStoreWithOcsp(asset, trustConfig, source.revocation.ocsp_hosts);
     classifyCaptureStatus(online);
-    if (capture === active) enforceOriginalRevocationStatus(online, source);
-    else enforceParentRevocationStatus(online, capture, source);
+    if (capture === active) enforceOriginalRevocationStatus(store, online, source);
+    else enforceParentRevocationStatus(store, online, capture, source);
   }
 }

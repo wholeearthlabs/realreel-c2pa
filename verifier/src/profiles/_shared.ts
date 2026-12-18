@@ -27,11 +27,6 @@ export {
 
 const OCSP_CODE_PREFIX = "signingCredential.ocsp.";
 const OCSP_NOT_REVOKED = "signingCredential.ocsp.notRevoked";
-// The `url` c2pa-rs gives the entries it logs while checking a fetched
-// response. A stapled response files its notRevoked under the signature URI.
-const OCSP_FETCHED_RESPONSE_URL = "OCSP_RESPONSE";
-const isFetchedNotRevoked = (e: { code: string; url?: string | null }): boolean =>
-  e.code === OCSP_NOT_REVOKED && e.url === OCSP_FETCHED_RESPONSE_URL;
 
 const JUMBF_MANIFEST_PREFIX = "self#jumbf=/c2pa/";
 
@@ -213,66 +208,69 @@ export function enforceParentTrustSource(
 
 /**
  * Require the responder's `notRevoked` answer for the capture when its
- * source declares OCSP responders. `store` is the read that ran with OCSP
- * fetch on. c2pa-rs files an ingredient's revocation codes under the ingredient
- * assertion that references it (`validation_results.ingredientDeltas[]`,
- * keyed by assertion URI), so the capture's rows are found by URI rather
- * than by position, and the active manifest's own OCSP codes are never
- * consulted. Only a fetched answer counts: `notRevoked` in the `success`
- * bucket with the fetch's `url`. A response stapled into the COSE unprotected
- * header — writable by whoever assembles the upload, and it suppresses the
- * fetch — also files `notRevoked` as `success` since c2pa-rs 0.91, but under
- * the signature URI. A missing answer is VERIFIER_UNAVAILABLE, retryable; a
- * `revoked` answer is already rejected by classifyStrictValidationStatus.
+ * source declares OCSP responders. `online` is the read that ran with OCSP
+ * fetch on, `offline` the earlier read of the same bytes without it. c2pa-rs
+ * files an ingredient's revocation codes under the ingredient assertion that
+ * references it (`validation_results.ingredientDeltas[]`, keyed by assertion
+ * URI), so the capture's rows are found by URI rather than by position, and the
+ * active manifest's own OCSP codes are never consulted. Only a fetched answer
+ * counts. The file can carry its own, such as a response stapled into the COSE
+ * unprotected header, which whoever assembles the upload can write and which
+ * suppresses the fetch. c2pa-rs reports both alike, but one the file carries is
+ * already in the offline read. A missing answer is VERIFIER_UNAVAILABLE,
+ * retryable; a `revoked` answer is already rejected by
+ * classifyStrictValidationStatus.
  */
 export function enforceParentRevocationStatus(
-  store: ManifestStoreShape,
+  offline: ManifestStoreShape,
+  online: ManifestStoreShape,
   capture: ManifestShape,
   source: ResolvedTrustSource,
 ): void {
-  if (!source.revocation) return;
-  const uris = captureIngredientAssertionUris(store, capture);
-  const deltas = (store.validation_results?.ingredientDeltas ?? []).filter(
-    (d) =>
-      typeof d.ingredientAssertionURI === "string" &&
-      uris.has(d.ingredientAssertionURI),
-  );
-  requireFetchedNotRevoked(
-    deltas.map((d) => d.validationDeltas ?? {}),
-    source,
-  );
+  const uris = captureIngredientAssertionUris(online, capture);
+  const reports = (store: ManifestStoreShape) =>
+    (store.validation_results?.ingredientDeltas ?? [])
+      .filter(
+        (d) =>
+          typeof d.ingredientAssertionURI === "string" &&
+          uris.has(d.ingredientAssertionURI),
+      )
+      .map((d) => d.validationDeltas ?? {});
+  requireFetchedNotRevoked(reports(offline), reports(online), source);
 }
 
 /** enforceParentRevocationStatus for a file whose active manifest IS the
  * capture: with no ingredient referencing it, c2pa-rs files its OCSP codes
  * under the active manifest. */
 export function enforceOriginalRevocationStatus(
-  store: ManifestStoreShape,
+  offline: ManifestStoreShape,
+  online: ManifestStoreShape,
   source: ResolvedTrustSource,
 ): void {
-  if (!source.revocation) return;
-  requireFetchedNotRevoked([store.validation_results?.activeManifest ?? {}], source);
+  const reports = (store: ManifestStoreShape) => [store.validation_results?.activeManifest ?? {}];
+  requireFetchedNotRevoked(reports(offline), reports(online), source);
 }
 
 function requireFetchedNotRevoked(
-  reports: ValidationResultsBucketsShape[],
+  offline: ValidationResultsBucketsShape[],
+  online: ValidationResultsBucketsShape[],
   source: ResolvedTrustSource,
 ): void {
-  const seen: string[] = [];
-  for (const buckets of reports) {
-    if ((buckets.success ?? []).some(isFetchedNotRevoked)) return;
-    for (const bucket of ["success", "informational", "failure"] as const) {
-      for (const e of buckets[bucket] ?? []) {
-        if (typeof e.code === "string" && e.code.startsWith(OCSP_CODE_PREFIX)) {
-          const unfetched = e.code === OCSP_NOT_REVOKED && !isFetchedNotRevoked(e);
-          seen.push(`${bucket}:${e.code}${unfetched ? " (not fetched)" : ""}`);
-        }
-      }
-    }
-  }
+  if (!source.revocation) return;
+  const answered = (reports: ValidationResultsBucketsShape[]) =>
+    reports.some((r) => (r.success ?? []).some((e) => e.code === OCSP_NOT_REVOKED));
+  const inFile = answered(offline);
+  if (answered(online) && !inFile) return;
+  const seen = online.flatMap((r) =>
+    (["success", "informational", "failure"] as const).flatMap((bucket) =>
+      (r[bucket] ?? [])
+        .filter((e) => typeof e.code === "string" && e.code.startsWith(OCSP_CODE_PREFIX))
+        .map((e) => `${bucket}:${e.code}`),
+    ),
+  );
   throw new VerifyError(
     VerifyErrorCode.VERIFIER_UNAVAILABLE,
-    `stage 1 revocation status not confirmed by the '${source.id}' OCSP responder (OCSP codes seen: ${seen.length ? seen.join(", ") : "none"})`,
+    `stage 1 revocation status not confirmed by the '${source.id}' OCSP responder (${inFile ? "the file carries its own answer; " : ""}OCSP codes seen: ${seen.length ? seen.join(", ") : "none"})`,
     { category: "ocsp" },
   );
 }
