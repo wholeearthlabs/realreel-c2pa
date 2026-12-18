@@ -1,6 +1,7 @@
 // The RealReel watermark drawn on a shared copy: the badge bottom-left, on a
 // labeled post the label chip top-left, and, when asked, the QR tile
-// bottom-right. watermark-photo.ts puts it on a photo.
+// bottom-right. watermark-photo.ts puts it on a photo, watermark-video.ts on a
+// video.
 //
 // Badge, left to right: the avatar inset in the left cap, @username (one line,
 // baseline-placed), a hairline divider, and the RealReel logo (icon and

@@ -6,7 +6,11 @@
 //                          → x-result: StillsResult, body: one JPEG of all the stills
 //   POST /watermark-photo  x-request: WatermarkRequest, body: the avatar, then a
 //                          posted JPEG → x-result: WatermarkResult, body: the JPEG
+//   POST /watermark-video  x-request: WatermarkRequest, body: the avatar, then a
+//                          posted MP4 → body: lines of JSON (WatermarkProgress),
+//                          the last with the result, then the MP4 and the JPEG
 //
+// A caller that closes its request stops the work.
 // A refusal is 422 and any other failure 500, with the reason in x-result.
 // Requests travel in a header because a URL ends up in request logs, and the
 // tags can hold a location.
@@ -62,6 +66,18 @@ export interface WatermarkResult {
   height: number;
   bytes: number;
 }
+
+export interface VideoWatermarkResult {
+  width: number;
+  height: number;
+  videoBytes: number;
+  /** A small frame of the copy, for its manifest. */
+  thumbnailBytes: number;
+}
+
+/** Progress is the part of the video encoded, 0 to 1. A failure after the
+ * first line ends the answer before the result. */
+export type WatermarkProgress = { progress: number } | { result: VideoWatermarkResult };
 
 export interface Failure {
   error: string;

@@ -14,18 +14,20 @@ import {
   encodeHeader,
   type Failure,
   type TranscodeRequest,
+  type WatermarkProgress,
   type WatermarkRequest,
 } from "./protocol.js";
 import { watermarkAssets } from "./watermark.js";
 import { UnsupportedPhoto, watermarkPhoto } from "./watermark-photo.js";
+import { watermarkVideo } from "./watermark-video.js";
 
 // The 64 KB default holds a multi-gigabyte upload to a crawl.
 const WINDOW_BYTES = 16 * 1024 * 1024;
 
-const ROUTES = new Set(["POST /transcode", "POST /stills", "POST /watermark-photo"]);
+const ROUTES = new Set(["POST /transcode", "POST /stills", "POST /watermark-photo", "POST /watermark-video"]);
 
 /** The request and the body's two parts, or a throw for a caller's mistake. */
-function readWatermarkRequest(header: unknown, body: Buffer): { request: WatermarkRequest; avatar: Buffer | null; photo: Buffer } {
+function readWatermarkRequest(header: unknown, body: Buffer): { request: WatermarkRequest; avatar: Buffer | null; post: Buffer } {
   const request = decodeHeader<WatermarkRequest>(header);
   const { username, label, qrUrl, avatarBytes } = request;
   const valid =
@@ -40,7 +42,7 @@ function readWatermarkRequest(header: unknown, body: Buffer): { request: Waterma
   return {
     request,
     avatar: avatarBytes > 0 ? body.subarray(0, avatarBytes) : null,
-    photo: body.subarray(avatarBytes),
+    post: body.subarray(avatarBytes),
   };
 }
 
@@ -58,7 +60,7 @@ async function handle(req: Http2ServerRequest, res: Http2ServerResponse): Promis
     const input = join(dir, "source");
     await pipeline(req, createWriteStream(input), { signal: gone.signal });
 
-    let result: object;
+    let result: object | undefined;
     let files: string[];
     const sizes = () => Promise.all(files.map(async (f) => (await stat(f)).size));
     if (route === "POST /transcode") {
@@ -72,18 +74,33 @@ async function handle(req: Http2ServerRequest, res: Http2ServerResponse): Promis
       files = [made.sheet];
       const [sheetBytes] = await sizes();
       result = { ...made.result, sheetBytes };
+    } else if (route === "POST /watermark-video") {
+      const { request, avatar, post } = readWatermarkRequest(req.headers["x-request"], await readFile(input));
+      const video = join(dir, "post.mp4");
+      await writeFile(video, post);
+      const send = (line: WatermarkProgress) => {
+        if (gone.signal.aborted) return;
+        if (!res.headersSent) res.writeHead(200);
+        res.write(`${JSON.stringify(line)}\n`);
+      };
+      const made = await watermarkVideo(video, avatar, request, watermarkAssets(), dir, gone.signal, (progress) =>
+        send({ progress }),
+      );
+      files = [made.video, made.thumbnail];
+      const [videoBytes, thumbnailBytes] = (await sizes()) as [number, number];
+      send({ result: { ...made.result, videoBytes, thumbnailBytes } });
     } else {
-      const { request, avatar, photo } = readWatermarkRequest(req.headers["x-request"], await readFile(input));
-      const made = await watermarkPhoto(photo, avatar, request, watermarkAssets(), dir, gone.signal);
+      const { request, avatar, post } = readWatermarkRequest(req.headers["x-request"], await readFile(input));
+      const made = await watermarkPhoto(post, avatar, request, watermarkAssets(), dir, gone.signal);
       files = [join(dir, "copy.jpg")];
       await writeFile(files[0]!, made.jpeg);
       result = { width: made.width, height: made.height, bytes: made.jpeg.length };
     }
-    res.writeHead(200, { "x-result": encodeHeader(result) });
+    if (result) res.writeHead(200, { "x-result": encodeHeader(result) });
     for (const file of files) await pipeline(createReadStream(file), res, { end: false });
     res.end();
   } catch (e) {
-    if (gone.signal.aborted) return;
+    if (gone.signal.aborted) return console.log(JSON.stringify({ message: `${route}: the caller left` }));
     const error = e instanceof Error ? e.message : String(e);
     console.error(JSON.stringify({ severity: "ERROR", message: `${route}: ${error}` }));
     if (res.headersSent) return void res.stream.close();

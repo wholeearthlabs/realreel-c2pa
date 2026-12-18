@@ -22,7 +22,7 @@ const STILL_MAX_SIDE = 480;
 // The file comes from a stranger: one demuxer, the decoders phones need, local
 // files only, and no frame larger than 8K.
 const PICTURE_CODECS = ["h264", "hevc"];
-const UNTRUSTED_INPUT = [
+export const UNTRUSTED_INPUT = [
   ...["-protocol_whitelist", "file"],
   ...["-codec_whitelist", [...PICTURE_CODECS, "aac"].join()],
   ...["-max_pixels", String(8192 * 4352)],
@@ -45,19 +45,32 @@ class ToolFailure extends Error {
   }
 }
 
-async function tool(name: "ffmpeg" | "ffprobe", args: string[], signal: AbortSignal): Promise<string> {
+export async function tool(
+  name: "ffmpeg" | "ffprobe",
+  args: string[],
+  signal: AbortSignal,
+  onOutput?: (text: string) => void,
+): Promise<string> {
+  let kill = () => {};
   try {
-    const { stdout } = await run(name, ["-v", "error", ...args], {
+    const running = run(name, ["-v", "error", ...args], {
       signal,
       timeout: TIMEOUT_MS,
       killSignal: "SIGKILL",
       maxBuffer: 8 * 1024 * 1024,
     });
-    return stdout;
+    // An abort sends SIGTERM whatever killSignal says, and FFmpeg then finishes
+    // the frames it holds.
+    kill = () => void running.child.kill("SIGKILL");
+    signal.addEventListener("abort", kill, { once: true });
+    if (onOutput) running.child.stdout?.on("data", onOutput);
+    return (await running).stdout;
   } catch (e) {
     const { code, killed, stderr } = e as { code?: unknown; killed?: boolean; stderr?: string };
     if (typeof code === "number") throw new ToolFailure(name, code, stderr?.trim().slice(-500) ?? "");
     throw new ToolFailure(name, null, killed ? "stopped" : String(code ?? "crashed"));
+  } finally {
+    signal.removeEventListener("abort", kill);
   }
 }
 
@@ -69,12 +82,13 @@ interface Stream {
   codec_type?: string;
   codec_name?: string;
   color_transfer?: string;
+  color_space?: string;
   width?: number;
   height?: number;
   side_data_list?: { rotation?: number }[];
 }
 
-interface Source {
+export interface Source {
   path: string;
   video: number;
   audio: number | null;
@@ -83,9 +97,14 @@ interface Source {
   height: number;
   duration: number;
   hdr: boolean;
+  /** FFmpeg's names for its transfer curve and color matrix. */
+  transfer: string | undefined;
+  matrix: string | undefined;
+  /** The container's own date, ISO 8601. */
+  creationTime: string | null;
 }
 
-async function probe(path: string, signal: AbortSignal): Promise<Source> {
+export async function probe(path: string, signal: AbortSignal): Promise<Source> {
   const out = await tool(
     "ffprobe",
     [...UNTRUSTED_INPUT, "-of", "json", "-show_streams", "-show_format", path],
@@ -96,7 +115,7 @@ async function probe(path: string, signal: AbortSignal): Promise<Source> {
   });
   const { streams = [], format } = JSON.parse(out) as {
     streams?: Stream[];
-    format?: { duration?: string };
+    format?: { duration?: string; tags?: { creation_time?: string } };
   };
   const video = streams.find((s) => s.codec_type === "video");
   const duration = Number(format?.duration);
@@ -121,6 +140,9 @@ async function probe(path: string, signal: AbortSignal): Promise<Source> {
     height: turned ? video.width : video.height,
     duration,
     hdr: ["arib-std-b67", "smpte2084"].includes(video.color_transfer ?? ""),
+    transfer: video.color_transfer,
+    matrix: video.color_space,
+    creationTime: format?.tags?.creation_time ?? null,
   };
 }
 
@@ -138,7 +160,7 @@ const TO_SDR = [
 const TO_JPEG = ["scale=out_color_matrix=bt601:out_range=pc", "format=yuvj420p"];
 
 /** The frame shown at `time`, or the first when there is none that late. */
-async function extractFrame(
+export async function extractFrame(
   source: Source,
   time: number,
   filters: string[],
