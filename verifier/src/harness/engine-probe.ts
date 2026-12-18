@@ -9,7 +9,7 @@
 //   → {"found":bool,"activeManifest":…,"validationState":…,"validationResults":…}
 
 import { readFileSync } from "node:fs";
-import { Reader } from "@contentauth/c2pa-node";
+import { Context, Reader, type Settings } from "@contentauth/c2pa-node";
 
 const [assetPath, mimeType, settingsPath] = process.argv.slice(2);
 if (!assetPath || !mimeType || !settingsPath) {
@@ -17,11 +17,11 @@ if (!assetPath || !mimeType || !settingsPath) {
   process.exit(2);
 }
 
-const settings = readFileSync(settingsPath, "utf8");
+const context = new Context(JSON.parse(readFileSync(settingsPath, "utf8")) as Settings);
 const buffer = readFileSync(assetPath);
 
 try {
-  const reader = await Reader.fromAsset({ buffer, mimeType }, settings);
+  const reader = await Reader.fromAsset({ buffer, mimeType }, context);
   if (reader === null) {
     process.stdout.write(JSON.stringify({ found: false }));
   } else {

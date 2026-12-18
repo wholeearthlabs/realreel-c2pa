@@ -9,7 +9,7 @@ import { describe, it, expect } from "vitest";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
-import { Reader } from "@contentauth/c2pa-node";
+import { Context, Reader } from "@contentauth/c2pa-node";
 import { buildVerifierSettings } from "../src/verify.js";
 import type { ManifestStoreShape } from "../src/c2pa-shape.js";
 import type { TrustConfig } from "../src/trust/types.js";
@@ -39,7 +39,7 @@ describe("c2pa-node validation_status backfill (claim v2)", () => {
     const bytes = await readFile(resolve(fixturesDir, "pixel-og.jpg"));
     const reader = await Reader.fromAsset(
       { buffer: bytes, mimeType: "image/jpeg" },
-      buildVerifierSettings(trustConfig),
+      new Context(buildVerifierSettings(trustConfig)),
     );
     expect(reader).not.toBeNull();
     const store = reader!.json() as unknown as ManifestStoreShape;

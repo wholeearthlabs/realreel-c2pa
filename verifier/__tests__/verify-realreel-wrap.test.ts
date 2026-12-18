@@ -78,9 +78,9 @@ vi.mock("../src/db.js", () => {
   };
 });
 
-import { Reader } from "@contentauth/c2pa-node";
+import { type Context, Reader } from "@contentauth/c2pa-node";
 
-import { verify } from "../src/verify.js";
+import { verify, type EngineSettings } from "../src/verify.js";
 import { loadTrustConfig } from "../src/trust/loader.js";
 import { identifyTrustSource } from "../src/trust/dispatcher.js";
 import { lookupSigningKeyRevocation } from "../src/db.js";
@@ -443,7 +443,7 @@ describe.skipIf(!fixtureExists)(
     });
 
     const ocspFetchOf = (call: unknown[]) =>
-      (JSON.parse(call[1] as string) as { verify: { ocsp_fetch: boolean } }).verify.ocsp_fetch;
+      (call[1] as Context).settings!.verify!.ocspFetch;
 
     it("a Pixel wrap: the offline read first, the OCSP read second", async () => {
       await verify({
@@ -470,8 +470,7 @@ describe.skipIf(!fixtureExists)(
         networkRevocation: true,
       }).catch(() => undefined);
       const hostsOf = (call: unknown[]) =>
-        (JSON.parse(call[1] as string) as { core: { allowed_network_hosts: string[] } }).core
-          .allowed_network_hosts;
+        ((call[1] as Context).settings as EngineSettings).core.allowedNetworkHosts;
       expect(hostsOf(fromAsset.mock.calls[1]!)).toEqual(["http://ocsp.invalid"]);
     });
 

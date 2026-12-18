@@ -24,9 +24,9 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { readFile, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { Reader } from "@contentauth/c2pa-node";
+import { Context, Reader } from "@contentauth/c2pa-node";
 
-import { buildVerifierSettings } from "../src/verify.js";
+import { buildVerifierSettings, type EngineSettings } from "../src/verify.js";
 import { loadTrustConfig } from "../src/trust/loader.js";
 import { makeTrustSourceResolver } from "../src/trust/dispatcher.js";
 import type { TrustSourceResolver } from "../src/trust/dispatcher.js";
@@ -67,7 +67,7 @@ function recordedFailures(store: ManifestStoreShape): string[] {
 
 describe.skipIf(!fixturesExist)("parent gate — recorded ingredient results (real engine)", () => {
   let tmp: string;
-  let settings: string;
+  let settings: EngineSettings;
   let resolveSource: TrustSourceResolver;
 
   beforeAll(async () => {
@@ -107,7 +107,7 @@ describe.skipIf(!fixturesExist)("parent gate — recorded ingredient results (re
   async function read(path: string): Promise<ManifestStoreShape> {
     const reader = await Reader.fromAsset(
       { buffer: await readFile(path), mimeType: "image/jpeg" },
-      settings,
+      new Context(settings),
     );
     return reader!.json() as unknown as ManifestStoreShape;
   }

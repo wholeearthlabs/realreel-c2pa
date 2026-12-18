@@ -1,12 +1,11 @@
 // Routes a c2pa-node-verified manifest to the right verification profile
 // based on the signing leaf's organization.
 //
-// By the time this runs, c2pa-node has validated the chain, but before c2pa-rs
-// 0.92 that check accepts every camera root plus every TSA root, including
-// public CAs that issue claim-signing certs to any organization they vet. A
-// valid chain therefore says only "some trusted CA issued this". What scopes a
-// cert to a source is this match: exact equality of `signature_info.issuer` (c2pa-rs:
-// the leaf's subject O) with the entry's `issuerMatch`, AND, when the entry
+// By the time this runs, c2pa-node has validated the chain, but against every
+// source's root at once, including CAs that issue claim-signing certs to other
+// organizations. A valid chain therefore says only "some trusted CA issued
+// this". What scopes a cert to a source is this match: exact equality of
+// `signature_info.issuer` (c2pa-rs: the leaf's subject O) with the entry's `issuerMatch`, AND, when the entry
 // pins one, of `common_name` with its `commonNameMatch`. Never substring: a
 // public CA would issue a real cert to an organization whose name merely
 // contains a trusted one. The criteria are the client preflight gate's

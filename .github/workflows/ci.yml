@@ -85,8 +85,8 @@ jobs:
       # missing" from a skip into a failure.
       - name: Install faketime + c2patool (crJSON harness)
         env:
-          C2PATOOL_VERSION: 0.28.2
-          C2PATOOL_SHA256: ff9f05d0f985a77995ec18956671f331d619c804e033c9929972a8d4f479e93a
+          C2PATOOL_VERSION: 0.29.1
+          C2PATOOL_SHA256: 04f801bf0213ea0bc687a75eecf25ee91ba82d8a1e1cd54b6cfedb8fbfcb5ed3
         run: |
           sudo apt-get install -y --no-install-recommends faketime
           curl -fsSL -o /tmp/c2patool.tar.gz \

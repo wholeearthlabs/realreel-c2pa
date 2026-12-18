@@ -485,10 +485,10 @@ describe("verify() — TSA-trust state surfaces in top-level validation_results"
   // verify.ts uses.
 
   it("emits timeStamp.trusted in success when TSA roots are loaded; timeStamp.untrusted in informational when stripped", async () => {
-    const { Reader } = await import("@contentauth/c2pa-node");
+    const { Context, Reader } = await import("@contentauth/c2pa-node");
 
     async function timestampCodes(trust: typeof trustConfig) {
-      const settings = buildVerifierSettings(trust);
+      const settings = new Context(buildVerifierSettings(trust));
       const reader = await Reader.fromAsset(
         { buffer: fixtureBytes, mimeType: "image/jpeg" },
         settings,

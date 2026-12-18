@@ -139,9 +139,8 @@ sources:
 # @realreel/c2pa-trust-core.
 #
 # verify.ts loads these as c2pa-rs's `tsa` anchors and the roots above as its
-# `manifest` anchors. From c2pa-rs 0.91.9 a timestamp counts only against
-# `tsa` anchors. A signer is still checked against both until 0.92, so a root
-# here could also anchor one (see src/trust/types.ts).
+# `manifest` anchors. A timestamp counts only against the first kind and a signer
+# only against the second, so a root here never vouches for a signer.
 #
 # To rotate / update: replace the PEM file. To add a new TSA root: add
 # an entry below + commit the PEM. Either way, regenerate the client

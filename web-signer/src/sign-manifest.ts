@@ -1,9 +1,10 @@
-import { Builder, CallbackSigner, type DestinationBufferAsset } from "@contentauth/c2pa-node";
+import { Builder, CallbackSigner, Context, type DestinationBufferAsset } from "@contentauth/c2pa-node";
 import type { Manifest } from "@contentauth/c2pa-types";
 import { WEB_UPLOAD_LABEL } from "@realreel/c2pa-trust-core";
 import {
   pemBundle,
   trustSettings,
+  type EngineSettings,
   type MediaAsset,
   type TrustConfig,
 } from "@realreel/verifier/original";
@@ -78,10 +79,9 @@ async function signOnce(
   chainPem: Buffer,
   timestampAuthority: string | undefined,
 ): Promise<Buffer> {
-  // Deprecated, but a Context drops timestamp anchors until c2pa-node 0.12.4.
-  const builder = Builder.withJson(
+  const builder = await Builder.withJsonAsync(
     manifest,
-    signingSettings(trustConfig, timestampAuthority, thumbnailLongEdge),
+    new Context(signingSettings(trustConfig, timestampAuthority, thumbnailLongEdge)),
   );
   // Adds c2pa.opened for the parent.
   builder.setIntent("edit");
@@ -118,22 +118,25 @@ function signingSettings(
   { signerAnchorsPem, tsaRoots }: TrustConfig,
   timestampAuthority: string | undefined,
   thumbnailLongEdge: number | undefined,
-): string {
+): EngineSettings {
   const tsaAnchorsPem = pemBundle(tsaRoots.filter(({ id }) => RECORDED_TSA_ROOTS.has(id)));
-  return JSON.stringify({
-    trust: trustSettings({ signerAnchorsPem, tsaAnchorsPem }),
-    core: { allowed_network_hosts: timestampAuthority ? [timestampAuthority] : [] },
+  return {
+    ...trustSettings({ signerAnchorsPem, tsaAnchorsPem }),
+    // The host alone: c2pa-rs matches no request against an entry with a path.
+    core: { allowedNetworkHosts: timestampAuthority ? [new URL(timestampAuthority).origin] : [] },
     verify: {
-      verify_trust: true,
-      verify_timestamp_trust: true,
-      verify_after_sign: false,
-      remote_manifest_fetch: false,
-      ocsp_fetch: false,
+      verifyTrust: true,
+      verifyTimestampTrust: true,
+      verifyAfterSign: false,
+      remoteManifestFetch: false,
+      ocspFetch: false,
     },
+    // c2pa-node's type leaves most of these out, but it passes them on.
     builder: {
-      auto_timestamp_assertion: { enabled: false },
-      thumbnail: { enabled: true, ...(thumbnailLongEdge ? { long_edge: thumbnailLongEdge } : {}) },
-      created_assertion_labels: [
+      generateC2paArchive: true,
+      autoTimestampAssertion: { enabled: false },
+      thumbnail: { enabled: true, ...(thumbnailLongEdge ? { longEdge: thumbnailLongEdge } : {}) },
+      createdAssertionLabels: [
         "c2pa.actions",
         "c2pa.ingredient",
         "c2pa.thumbnail.claim",
@@ -143,9 +146,9 @@ function signingSettings(
         "org.realreel.upload",
         WEB_UPLOAD_LABEL,
       ],
-      actions: { all_actions_included: true },
-    },
-  });
+      actions: { allActionsIncluded: true },
+    } as EngineSettings["builder"],
+  };
 }
 
 function withTimeout<T>(work: Promise<T>): Promise<T> {

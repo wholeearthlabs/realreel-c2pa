@@ -9,7 +9,7 @@
 
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { Reader } from "@contentauth/c2pa-node";
+import { Context, Reader } from "@contentauth/c2pa-node";
 import { describe, it, expect } from "vitest";
 
 import { enforceParentRevocationStatus } from "../src/profiles/_shared.js";
@@ -133,7 +133,7 @@ describe("enforceParentRevocationStatus", () => {
       ocspHosts: ["http://ocsp.invalid"],
     };
     const read = async (fetch: boolean) =>
-      (await Reader.fromAsset(asset, buildVerifierSettings(trust, fetch)))!.json() as unknown as ManifestStoreShape;
+      (await Reader.fromAsset(asset, new Context(buildVerifierSettings(trust, fetch))))!.json() as unknown as ManifestStoreShape;
     const [offline, online] = [await read(false), await read(true)];
     const parent = online.manifests![online.active_manifest!]!.ingredients![0]!.active_manifest!;
     const err = thrownBy(() =>
