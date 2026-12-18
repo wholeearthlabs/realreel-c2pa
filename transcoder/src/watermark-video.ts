@@ -22,8 +22,12 @@ const SCALE_MATRIX: Record<string, string> = { smpte170m: "smpte170m", bt470bg: 
 
 /** Converts the watermark, sRGB with alpha, to the video's color. */
 function toColorOf({ hdr, transfer, matrix }: Source): string {
+  // Where the video doesn't name its matrix, the watermark doesn't either. From
+  // version 7, FFmpeg would convert the whole picture to the one it names.
+  const untagged = matrix ? [] : ["setparams=colorspace=unknown"];
   if (!hdr) {
-    return `scale=out_color_matrix=${SCALE_MATRIX[matrix ?? ""] ?? "bt709"}:out_range=tv,format=yuva420p`;
+    const to = SCALE_MATRIX[matrix ?? ""] ?? "bt709";
+    return [`scale=out_color_matrix=${to}:out_range=tv`, "format=yuva420p", ...untagged].join(",");
   }
   return [
     "format=gbrap",
@@ -32,6 +36,7 @@ function toColorOf({ hdr, transfer, matrix }: Source): string {
     // At full color resolution: zscale loses half the alpha when it makes 4:2:0.
     "zscale=m=bt2020nc:r=limited",
     "format=yuva444p10le",
+    ...untagged,
   ].join(",");
 }
 
@@ -87,8 +92,9 @@ export async function watermarkVideo(
         `[1:v]${toColorOf(source)}[watermark];` +
         `[picture][watermark]overlay=format=${hdr ? "yuv420p10" : "yuv420"}[vout]`,
       ...["-map", "[vout]"],
-      // Keeps each frame's own time: phones don't record at a constant rate.
-      ...["-fps_mode", "vfr", "-enc_time_base", "-1"],
+      // Keeps each frame's own time: phones don't record at a constant rate. The
+      // unit is named because FFmpeg 5 can't take it from a filtered picture.
+      ...["-fps_mode", "vfr", "-enc_time_base", source.timeBase],
       ...(hdr
         ? [...HEVC, "-preset", "veryfast"]
         : ["-c:v", "libx264", "-preset", "faster"]),

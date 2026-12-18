@@ -91,6 +91,7 @@ interface Stream {
   codec_name?: string;
   color_transfer?: string;
   color_space?: string;
+  time_base: string;
   width?: number;
   height?: number;
   side_data_list?: { rotation?: number }[];
@@ -108,6 +109,8 @@ export interface Source {
   /** FFmpeg's names for its transfer curve and color matrix. */
   transfer: string | undefined;
   matrix: string | undefined;
+  /** The unit of its frame times, as an FFmpeg option: "1:90000". */
+  timeBase: string;
   /** The container's own date, ISO 8601. */
   creationTime: string | null;
 }
@@ -150,6 +153,7 @@ export async function probe(path: string, signal: AbortSignal): Promise<Source> 
     hdr: ["arib-std-b67", "smpte2084"].includes(video.color_transfer ?? ""),
     transfer: video.color_transfer,
     matrix: video.color_space,
+    timeBase: video.time_base.replace("/", ":"),
     creationTime: format?.tags?.creation_time ?? null,
   };
 }
