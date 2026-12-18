@@ -11,7 +11,7 @@
 import { Context } from "@contentauth/c2pa-node";
 import { describe, it, expect } from "vitest";
 
-import { buildVerifierSettings, C2PA_SIGNING_EKU_CONFIG, fetchesOcsp } from "../src/verify.js";
+import { buildVerifierSettings, fetchesOcsp } from "../src/verify.js";
 import type { TrustConfig } from "../src/trust/types.js";
 
 const NO_HOSTS: TrustConfig = {
@@ -67,13 +67,10 @@ describe("verifier c2pa settings", () => {
     expect((await sent(NO_HOSTS)).verify.verify_timestamp_trust).toBe(true);
   });
 
-  it("pins the trust block: signer and timestamp anchors apart, plus the EKU list", async () => {
-    // A dropped entry fails closed: without the signer
-    // anchors every manifest reads signingCredential.untrusted, and without
-    // the timestamp ones every timestamp reads untrusted; without the EKU list
-    // a leaf carrying only C2PA claim-signing / document-signing EKUs reads
-    // .invalid.
-    const ekus = C2PA_SIGNING_EKU_CONFIG;
+  it("pins the trust block: signer and timestamp anchors apart", async () => {
+    // A dropped entry fails closed: without the signer anchors every manifest
+    // reads signingCredential.untrusted, and without the timestamp ones every
+    // timestamp reads untrusted.
     const settings = await sent(NO_HOSTS);
     expect(settings.trust).toEqual({
       anchors: [
@@ -81,7 +78,6 @@ describe("verifier c2pa settings", () => {
           trust_anchors: NO_HOSTS.signerAnchorsPem,
           trust_uri: "manifest_system_anchors",
           trust_kind: "manifest",
-          trust_config: ekus,
         },
         {
           trust_anchors: NO_HOSTS.tsaAnchorsPem,
@@ -89,7 +85,6 @@ describe("verifier c2pa settings", () => {
           trust_kind: "tsa",
         },
       ],
-      trust_config: ekus,
     });
   });
 });

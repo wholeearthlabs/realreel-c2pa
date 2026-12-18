@@ -21,7 +21,6 @@
 //      which the orchestrator passes back to the caller.
 
 import { Context, Reader, type Settings } from "@contentauth/c2pa-node";
-import { stat } from "node:fs/promises";
 import { VerifyError, VerifyErrorCode } from "./errors.js";
 import type { PlayIntegrityConfig } from "./config.js";
 import type { TrustConfig } from "./trust/types.js";
@@ -109,21 +108,6 @@ export interface VerifyResult {
   contentHash: string;
 }
 
-// c2pa-rs's built-in list of accepted signing-cert EKUs. Building its trust
-// policy from settings clears that list and reloads it only from trust_config,
-// so without this a leaf whose EKUs are only C2PA claim signing / document
-// signing reads signingCredential.invalid. Lockstep with photo-attest's native
-// settings (signing-ekus.test.ts).
-export const C2PA_SIGNING_EKU_OIDS = [
-  "1.3.6.1.5.5.7.3.4", // id-kp-emailProtection
-  "1.3.6.1.5.5.7.3.36", // id-kp-documentSigning
-  "1.3.6.1.5.5.7.3.8", // id-kp-timeStamping
-  "1.3.6.1.5.5.7.3.9", // id-kp-OCSPSigning
-  "1.3.6.1.4.1.311.76.59.1.9", // MS C2PA signing
-  "1.3.6.1.4.1.62558.2.1", // C2PA claim signing
-];
-export const C2PA_SIGNING_EKU_CONFIG = `${C2PA_SIGNING_EKU_OIDS.join("\n")}\n`;
-
 type Anchors = Pick<TrustConfig, "signerAnchorsPem" | "tsaAnchorsPem">;
 
 /** c2pa-node's settings, plus the section its type leaves out. It passes every
@@ -138,7 +122,7 @@ export function trustSettings({
   tsaAnchorsPem,
 }: Anchors): Pick<Settings, "trust" | "tsaTrust"> {
   return {
-    trust: { trustAnchors: signerAnchorsPem, trustConfig: C2PA_SIGNING_EKU_CONFIG },
+    trust: { trustAnchors: signerAnchorsPem },
     tsaTrust: { trustAnchors: tsaAnchorsPem },
   };
 }
@@ -183,37 +167,6 @@ export function fetchesOcsp(
   return networkRevocation && trust.ocspHosts.length > 0;
 }
 
-// c2pa-rs's HTTP client carries no timeout, so a read with OCSP fetch on is
-// bounded here: the request is released and the native read runs on to
-// completion unobserved. 10 s bounds the whole read (parse plus one or two
-// responder round trips, about 1.5 s cold) inside the route's other budgets
-// (15 s storage fetch, 10 s ffprobe).
-export const OCSP_FETCH_TIMEOUT_MS = 10_000;
-
-// A slow core's SHA-256. It sets a limit, so it errs low.
-const HASHED_BYTES_PER_MS = 100_000;
-
-export function withOcspTimeout<T>(
-  read: Promise<T>,
-  ms = OCSP_FETCH_TIMEOUT_MS,
-): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () =>
-        reject(
-          new VerifyError(
-            VerifyErrorCode.VERIFIER_UNAVAILABLE,
-            `c2pa read with OCSP fetch exceeded ${ms} ms`,
-            { category: "ocsp" },
-          ),
-        ),
-      ms,
-    );
-  });
-  return Promise.race([read, timeout]).finally(() => clearTimeout(timer));
-}
-
 // The network revocation read: the same bytes again, OCSP fetch on. c2pa-rs
 // queries a responder for every claim it parses before checking signature or
 // trust, so an uploader-controlled store reaches the network only through
@@ -222,7 +175,7 @@ export function withOcspTimeout<T>(
 // claims at most. Costs one extra parse. The store it returns differs from
 // the offline one only in the OCSP codes the profile then judges.
 //
-// A file on disk can be gigabytes, and the timeout covers hashing it again.
+// c2pa-rs gives up on a responder after 10 s, which then reads as inaccessible.
 //
 // The host allow-list is the capture source's own responders, not every
 // source's: c2pa-rs asks whichever responder the cert itself names, and the
@@ -233,13 +186,9 @@ export async function readStoreWithOcsp(
   trustConfig: TrustConfig,
   ocspHosts: readonly string[],
 ): Promise<ManifestStoreShape> {
-  const hashingMs = "path" in asset ? (await stat(asset.path)).size / HASHED_BYTES_PER_MS : 0;
-  const reader = await withOcspTimeout(
-    Reader.fromAsset(
-      asset,
-      new Context(buildVerifierSettings({ ...trustConfig, ocspHosts }, true)),
-    ),
-    OCSP_FETCH_TIMEOUT_MS + hashingMs,
+  const reader = await Reader.fromAsset(
+    asset,
+    new Context(buildVerifierSettings({ ...trustConfig, ocspHosts }, true)),
   );
   if (reader === null) {
     throw new VerifyError(

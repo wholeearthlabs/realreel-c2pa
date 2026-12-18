@@ -18,7 +18,7 @@ import {
 } from "@contentauth/c2pa-node";
 import type { ManifestStoreShape } from "@realreel/c2pa-trust-core";
 import { buildServer as buildTranscoder } from "@realreel/transcoder/server";
-import { C2PA_SIGNING_EKU_CONFIG, loadTrustConfig } from "@realreel/verifier/original";
+import { loadTrustConfig } from "@realreel/verifier/original";
 import { verify, type VerifyResult } from "@realreel/verifier/verify";
 import piexif from "piexifjs";
 import sharp from "sharp";
@@ -251,7 +251,6 @@ async function sign(
   { tsaUrl, key = deviceKey }: { tsaUrl?: string; key?: SigningKey } = {},
 ): Promise<Buffer> {
   const settings = {
-    trust: { trustConfig: C2PA_SIGNING_EKU_CONFIG },
     verify: { verifyTrust: false, verifyAfterSign: false },
     builder: { actions: { allActionsIncluded: true }, ...builderSettings },
   };
