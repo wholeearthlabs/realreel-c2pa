@@ -63,8 +63,8 @@ ENV TRUST_SOURCES_PATH=/app/trust-sources.yaml
 # `docker build -f verifier/Dockerfile --target crjson-harness .` — usage in
 # verifier/CRJSON_HARNESS.md.
 FROM --platform=linux/amd64 node:24-trixie-slim AS crjson-harness
-ARG C2PATOOL_VERSION=0.28.2
-ARG C2PATOOL_SHA256=ff9f05d0f985a77995ec18956671f331d619c804e033c9929972a8d4f479e93a
+ARG C2PATOOL_VERSION=0.29.1
+ARG C2PATOOL_SHA256=04f801bf0213ea0bc687a75eecf25ee91ba82d8a1e1cd54b6cfedb8fbfcb5ed3
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates curl faketime \
   && curl -fsSL -o /tmp/c2patool.tar.gz \

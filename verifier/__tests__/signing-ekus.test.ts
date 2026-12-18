@@ -6,7 +6,7 @@ import { describe, it, expect } from "vitest";
 import { readFile, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { Reader } from "@contentauth/c2pa-node";
+import { Context, Reader } from "@contentauth/c2pa-node";
 
 import { buildVerifierSettings, C2PA_SIGNING_EKU_OIDS } from "../src/verify.js";
 import { loadTrustConfig } from "../src/trust/loader.js";
@@ -38,7 +38,7 @@ describe("signing-cert EKUs", () => {
       const settings = buildVerifierSettings(await loadTrustConfig(yamlPath));
       const reader = await Reader.fromAsset(
         { buffer: await readFile(capture), mimeType: "image/jpeg" },
-        settings,
+        new Context(settings),
       );
       const store = reader!.json() as unknown as {
         validation_status?: { code: string }[];

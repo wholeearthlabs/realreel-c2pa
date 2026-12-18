@@ -5,7 +5,7 @@
   },
   "jsonGenerator": {
     "name": "c2pa-rs",
-    "version": "0.91.2"
+    "version": "0.92.8"
   },
   "manifests": [
     {
@@ -266,12 +266,12 @@
           },
           {
             "code": "timeStamp.trusted",
-            "explanation": "timestamp cert trusted: Google Pixel Time Stamping Authority, trust list: system_anchors",
+            "explanation": "timestamp cert trusted: Google Pixel Time Stamping Authority, trust list: tsa_system_anchors",
             "url": "self#jumbf=/c2pa/urn:c2pa:b2ad897a-a5da-64f3-3d57-40286fa013d8/c2pa.signature"
           },
           {
             "code": "signingCredential.trusted",
-            "explanation": "signing certificate trusted, found in [system_anchors] trust anchors",
+            "explanation": "signing certificate trusted, found in [manifest_system_anchors] trust anchors",
             "url": "self#jumbf=/c2pa/urn:c2pa:b2ad897a-a5da-64f3-3d57-40286fa013d8/c2pa.signature"
           },
           {

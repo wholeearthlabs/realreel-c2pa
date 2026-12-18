@@ -1,15 +1,12 @@
 import type { Server } from "node:http";
-import { Reader } from "@contentauth/c2pa-node";
 import type { ManifestShape } from "@realreel/c2pa-trust-core";
 import { pemBundle } from "@realreel/verifier/original";
-import { buildVerifierSettings } from "@realreel/verifier/verify";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { checkPhoto, signPhoto, type SignerDeps, type SignPhotoRequest } from "../src/signer.js";
 import {
   CHALLENGE,
   drain,
-  fixture,
   makeCapture,
   pixelOriginal,
   readStore,
@@ -194,17 +191,6 @@ describe("signPhoto", () => {
 });
 
 describe("timestamps", () => {
-  // This package's engine is newer than the verifier's, and checks a timestamp
-  // against timestamp anchors alone.
-  it("are trusted under the verifier's settings on this engine too", async () => {
-    const reader = await Reader.fromAsset(
-      { buffer: fixture("realreel-drained.jpg"), mimeType: "image/jpeg" },
-      buildVerifierSettings(deps.trustConfig),
-    );
-    const { success } = (reader!.json() as any).validation_results.activeManifest;
-    expect(success.map((s: { code: string }) => s.code)).toContain("timeStamp.trusted");
-  });
-
   it("are recorded as trusted with the capture they cover", async () => {
     const { jpeg } = await signPhoto(request(pixelOriginal()), deps);
     expect(await recordedTrust(jpeg)).toEqual(["signingCredential.trusted", "timeStamp.trusted"]);

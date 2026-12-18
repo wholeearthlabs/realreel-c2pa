@@ -122,8 +122,8 @@ export function useWatermarkAssets(): void {
   process.env.WATERMARK_ASSETS_DIR = assets;
 }
 
-/** A timestamp authority under the test root. */
-export function startTsa(): Promise<{ server: Server; url: string }> {
+/** A timestamp authority under the test root, at a path as SSL.com's is. */
+export async function startTsa(): Promise<{ server: Server; url: string }> {
   const file = (name: string) => join(certs, name);
   writeFileSync(
     file("tsa.cnf"),
@@ -137,7 +137,7 @@ digests = sha256, sha384, sha512
 ess_cert_id_alg = sha256
 `,
   );
-  return serve((req, res) => {
+  const { server, url } = await serve((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
@@ -153,6 +153,7 @@ ess_cert_id_alg = sha256
       res.end(readFileSync(file("reply.tsr")));
     });
   });
+  return { server, url: `${url}/tsa` };
 }
 
 const readBody = async (req: IncomingMessage): Promise<string> => {

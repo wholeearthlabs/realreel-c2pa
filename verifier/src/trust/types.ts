@@ -87,19 +87,16 @@ export interface TrustConfig {
   signerAnchorsPem: string;
 
   /** Every TSA root, as one PEM bundle: the anchors that may vouch for a
-   *  timestamp. Kept apart because c2pa-rs 0.91.9 and later checks a timestamp
-   *  against TSA anchors alone.
+   *  timestamp. Kept apart because c2pa-rs checks a timestamp against TSA
+   *  anchors alone, and a signer against the others alone.
    *
-   *  ⚠️ RESIDUAL + MITIGATION: the reverse doesn't hold before c2pa-rs 0.92,
-   *  which checks a signer against every anchor. Chain validation alone would
-   *  accept a manifest chaining to a TSA root (DigiCert, SSL.com) as readily
-   *  as one chaining to a camera root. The POLICY layer scopes each
-   *  anchor's role — active manifest must resolve to a `realreel` or
-   *  `realreel_web` source (force-wrap) and the capture to a capture-capable source
-   *  (enforceParentTrustSource); both keyed on an EXACT match of the leaf's
-   *  organization (TRUSTED_ISSUERS), which a cert from another anchor's CA
-   *  meets only if that CA vetted an organization with exactly that legal
-   *  name. With NETWORK_REVOCATION=true, a third-party capture must also
+   *  ⚠️ Chain validation says only that some source's root vouches for a
+   *  signer. The POLICY layer scopes it to one: the active manifest must
+   *  resolve to a `realreel` or `realreel_web` source (force-wrap) and the
+   *  capture to a capture-capable source (enforceParentTrustSource), both keyed
+   *  on an EXACT match of the leaf's organization (TRUSTED_ISSUERS), which a
+   *  cert from another source's CA meets only if that CA vetted an organization
+   *  with exactly that legal name. With NETWORK_REVOCATION=true, a third-party capture must also
    *  get a fetched notRevoked from its own source's OCSP responder. */
   tsaAnchorsPem: string;
 

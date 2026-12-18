@@ -28,7 +28,7 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { readFile, access, mkdir, writeFile, rm } from "node:fs/promises";
 import { resolve } from "node:path";
-import { Reader } from "@contentauth/c2pa-node";
+import { Context, Reader } from "@contentauth/c2pa-node";
 
 import { buildVerifierSettings } from "../src/verify.js";
 import { loadTrustConfig } from "../src/trust/loader.js";
@@ -84,7 +84,7 @@ describe.skipIf(!fixtureExists)(
       const bytes = await readFile(fixturePath);
       const reader = await Reader.fromAsset(
         { buffer: bytes, mimeType: "image/jpeg" },
-        buildVerifierSettings(trustConfig),
+        new Context(buildVerifierSettings(trustConfig)),
       );
       expect(reader).not.toBeNull();
       store = reader!.json() as unknown as ManifestStoreShape;

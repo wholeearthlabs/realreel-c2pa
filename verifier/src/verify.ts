@@ -20,7 +20,7 @@
 //   5. Run the realreel profile; it returns the sanitized manifest store,
 //      which the orchestrator passes back to the caller.
 
-import { Reader } from "@contentauth/c2pa-node";
+import { Context, Reader, type Settings } from "@contentauth/c2pa-node";
 import { stat } from "node:fs/promises";
 import { VerifyError, VerifyErrorCode } from "./errors.js";
 import type { PlayIntegrityConfig } from "./config.js";
@@ -109,26 +109,6 @@ export interface VerifyResult {
   contentHash: string;
 }
 
-// c2pa settings for Reader.fromAsset, as c2pa-rs's own JSON. c2pa-rs ignores a
-// key it doesn't know, so a misspelled one is silent. verify_timestamp_trust
-// pins the current c2pa-rs default.
-//
-// core.allowed_network_hosts is the whole of c2pa-rs's outbound allow-list — the
-// OCSP responders trust-sources.yaml declares — and is checked on every request
-// c2pa-rs makes; an empty list blocks all of them. remote_manifest_fetch stays
-// off: a remote-manifest reference is an attacker-chosen URL. ocsp_fetch is on
-// only for the second, network-revocation read (readStoreWithOcsp); c2pa-rs
-// then queries a responder for every chain it parses, before checking the
-// signature, and a chain whose responder is off the list reads
-// signingCredential.ocsp.inaccessible (informational, so the profile requires
-// the positive answer itself — see enforceParentRevocationStatus).
-//
-// Never through c2pa-node's settings helpers: up to 0.9.12 they drop timestamp
-// anchors, and resolveSettings GETs any anchors handed to it as a URL.
-//
-// Takes only the anchors and host list so the conformance harness
-// (src/harness/) can hand c2pa-rs a Program-supplied trust list through this
-// exact function — same settings, different anchors, no network.
 // c2pa-rs's built-in list of accepted signing-cert EKUs. Building its trust
 // policy from settings clears that list and reloads it only from trust_config,
 // so without this a leaf whose EKUs are only C2PA claim signing / document
@@ -146,39 +126,52 @@ export const C2PA_SIGNING_EKU_CONFIG = `${C2PA_SIGNING_EKU_OIDS.join("\n")}\n`;
 
 type Anchors = Pick<TrustConfig, "signerAnchorsPem" | "tsaAnchorsPem">;
 
-/** c2pa-rs's `trust` settings. From 0.91.9 it checks a timestamp against `tsa`
- *  anchors alone, so a TSA root loaded as `manifest` leaves every timestamp
- *  untrusted.
- *
- *  Both entries share a name, which c2pa-rs puts in its explanations. Google's
- *  root is in both, and earlier engines try the entries in random order, so two
- *  names would make the same read differ from run to run. */
-export function trustSettings({ signerAnchorsPem, tsaAnchorsPem }: Anchors): object {
-  const anchors = [
-    {
-      trust_anchors: signerAnchorsPem,
-      trust_uri: "system_anchors",
-      trust_kind: "manifest",
-      trust_config: C2PA_SIGNING_EKU_CONFIG,
-    },
-    { trust_anchors: tsaAnchorsPem, trust_uri: "system_anchors", trust_kind: "tsa" },
-  ].filter((entry) => entry.trust_anchors);
-  return { trust_config: C2PA_SIGNING_EKU_CONFIG, ...(anchors.length > 0 ? { anchors } : {}) };
+/** c2pa-node's settings, plus the section its type leaves out. It passes every
+ *  section on to c2pa-rs. */
+export type EngineSettings = Settings & { core: { allowedNetworkHosts: readonly string[] } };
+
+// Signers and timestamps each get their own anchors: c2pa-rs checks a timestamp
+// against the TSA ones alone and a signer against the others alone. PEM text
+// only, because a Context GETs a trust value that is a URL.
+export function trustSettings({
+  signerAnchorsPem,
+  tsaAnchorsPem,
+}: Anchors): Pick<Settings, "trust" | "tsaTrust"> {
+  return {
+    trust: { trustAnchors: signerAnchorsPem, trustConfig: C2PA_SIGNING_EKU_CONFIG },
+    tsaTrust: { trustAnchors: tsaAnchorsPem },
+  };
 }
 
+// c2pa settings for Reader.fromAsset. c2pa-rs ignores a key it doesn't know, so
+// a misspelled one is silent. verifyTimestampTrust pins the current default.
+//
+// core.allowedNetworkHosts is the whole of c2pa-rs's outbound allow-list — the
+// OCSP responders trust-sources.yaml declares — and is checked on every request
+// c2pa-rs makes; an empty list blocks all of them. remoteManifestFetch stays
+// off: a remote-manifest reference is an attacker-chosen URL. ocspFetch is on
+// only for the second, network-revocation read (readStoreWithOcsp); c2pa-rs
+// then queries a responder for every chain it parses, before checking the
+// signature, and a chain whose responder is off the list reads
+// signingCredential.ocsp.inaccessible (informational, so the profile requires
+// the positive answer itself — see enforceParentRevocationStatus).
+//
+// Takes only the anchors and host list so the conformance harness
+// (src/harness/) can hand c2pa-rs a Program-supplied trust list through this
+// exact function — same settings, different anchors, no network.
 export function buildVerifierSettings(
   trust: Anchors & Pick<TrustConfig, "ocspHosts">,
   networkRevocation = false,
-): string {
-  return JSON.stringify({
-    trust: trustSettings(trust),
-    core: { allowed_network_hosts: trust.ocspHosts },
+): EngineSettings {
+  return {
+    ...trustSettings(trust),
+    core: { allowedNetworkHosts: trust.ocspHosts },
     verify: {
-      verify_timestamp_trust: true,
-      remote_manifest_fetch: false,
-      ocsp_fetch: fetchesOcsp(trust, networkRevocation),
+      verifyTimestampTrust: true,
+      remoteManifestFetch: false,
+      ocspFetch: fetchesOcsp(trust, networkRevocation),
     },
-  });
+  };
 }
 
 /** True when the settings buildVerifierSettings emits make c2pa-rs contact
@@ -244,7 +237,7 @@ export async function readStoreWithOcsp(
   const reader = await withOcspTimeout(
     Reader.fromAsset(
       asset,
-      buildVerifierSettings({ ...trustConfig, ocspHosts }, true),
+      new Context(buildVerifierSettings({ ...trustConfig, ocspHosts }, true)),
     ),
     OCSP_FETCH_TIMEOUT_MS + hashingMs,
   );
@@ -299,7 +292,7 @@ export async function verify(args: VerifyArgs): Promise<VerifyResult> {
   try {
     reader = await Reader.fromAsset(
       { buffer: assetBytes, mimeType: normalizedMime },
-      buildVerifierSettings(trustConfig),
+      new Context(buildVerifierSettings(trustConfig)),
     );
   } catch (e) {
     // Reader throws on parse-level errors (truncated JUMBF, etc.).

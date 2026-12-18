@@ -24,7 +24,8 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildVerifierSettings } from "../verify.js";
+import { settingsToJson } from "@contentauth/c2pa-node";
+import { buildVerifierSettings, type EngineSettings } from "../verify.js";
 
 // ── Public types ────────────────────────────────────────────────────────────
 
@@ -170,7 +171,7 @@ const ENGINE_VERSION: string = (
 // c2pa-node does not expose the c2pa-rs it embeds; this table is read off
 // c2pa-js's Cargo.lock at each tag. Unknown → null, and the pin test in
 // __tests__/harness/crjson-harness.test.ts fails until the entry is added.
-const ENGINE_C2PA_RS: Record<string, string> = { "0.8.3": "0.90.5", "0.9.1": "0.90.15", "0.9.7": "0.90.22", "0.9.10": "0.91.3" };
+const ENGINE_C2PA_RS: Record<string, string> = { "0.9.7": "0.90.22", "0.9.10": "0.91.3", "0.12.4": "0.92.4" };
 
 export const HARNESS_IDENTITY = { name: HARNESS_NAME, version: HARNESS_VERSION };
 export const ENGINE_IDENTITY = {
@@ -212,12 +213,11 @@ export function pemCertificates(bundle: string): string[] {
   return bundle.match(PEM_BLOCK) ?? [];
 }
 
-/** The settings document both children get: verify.ts's own builder with the
+/** The settings both children get: verify.ts's own builder with the
  *  supplied lists as its signer and timestamp anchors. No network:
  *  the host allow-list is empty and OCSP fetch stays off, which keeps the
- *  output a function of its inputs. Two empty lists leave the anchors out
- *  (only the EKU list remains), so nothing is trusted. */
-export function harnessSettings(trustListPem: string, tsaTrustListPem: string): string {
+ *  output a function of its inputs. Under two empty lists nothing is trusted. */
+export function harnessSettings(trustListPem: string, tsaTrustListPem: string): EngineSettings {
   return buildVerifierSettings({
     signerAnchorsPem: pemCertificates(trustListPem).join("\n"),
     tsaAnchorsPem: pemCertificates(tsaTrustListPem).join("\n"),
@@ -452,8 +452,12 @@ export function runCrjsonHarness(
 
   const workDir = mkdtempSync(join(tmpdir(), "crjson-harness-"));
   try {
+    // The same settings twice: as c2pa-rs's own JSON for c2patool, and as
+    // c2pa-node's for the probe, which drops anchors written the other way.
     const settingsPath = join(workDir, "settings.json");
-    writeFileSync(settingsPath, settings);
+    writeFileSync(settingsPath, settingsToJson(settings));
+    const probeSettingsPath = join(workDir, "probe-settings.json");
+    writeFileSync(probeSettingsPath, JSON.stringify(settings));
 
     // 1. c2patool → crJSON. Probed first so a missing binary is reported as
     //    such rather than as faketime's "running specified command failed".
@@ -504,7 +508,7 @@ export function runCrjsonHarness(
       };
     } else {
       const { cmd, args } = engineProbeCommand();
-      const probe = spawnAt(cmd, [...args, inputs.assetPath, mimeType, settingsPath], faketimeAt, faketimeBin, timeout);
+      const probe = spawnAt(cmd, [...args, inputs.assetPath, mimeType, probeSettingsPath], faketimeAt, faketimeBin, timeout);
       if (probe.error || probe.status !== 0) {
         // The crJSON stands (c2patool produced it); what's lost is the
         // engine's attestation of it — reported, not thrown, so the document

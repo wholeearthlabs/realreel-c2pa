@@ -167,8 +167,7 @@ When a c2pa-swift / c2pa-android release moves to c2pa-rs ≥ 0.92:
    `from_string` → the anchors get `test_load_trust` / `validate()`). If it
    doesn't, keep the bad-pool fallback honest another way first, e.g. parse the
    pool natively.
-2. Switch both platforms, in lockstep, to the shape the verifier's
-   `trustSettings` writes:
+2. Switch both platforms, in lockstep, to this shape:
 
    ```json
    "trust": {
