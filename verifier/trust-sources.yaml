@@ -221,6 +221,6 @@ tsa_roots:
       Maintenance: rotate when SSL.com publishes a new root (valid
       through 2041).
     root_cert: trust-sources/c2pa-tsa-fallback/fallback-tsa-roots.pem
-    # This verifier's PRIVATE acceptance policy: nothing we sign records
-    # trust for this root.
+    # As for DigiCert: the web-signer records these stamps as trusted, the
+    # app doesn't.
     client_bundle: false

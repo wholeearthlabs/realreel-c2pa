@@ -196,6 +196,13 @@ describe("timestamps", () => {
     expect(await recordedTrust(jpeg)).toEqual(["signingCredential.trusted", "timeStamp.trusted"]);
   });
 
+  // The verifier refuses an upload whose record disagrees with it about a
+  // capture under an Update Manifest.
+  it("are recorded as trusted whenever the verifier trusts them", async () => {
+    const { jpeg } = await signPhoto(request(await drain(capture, tsa.url)), deps);
+    expect(await recordedTrust(jpeg)).toEqual(["signingCredential.trusted", "timeStamp.trusted"]);
+  });
+
   it("falls back to the next authority, and never signs without one", async () => {
     let asked = 0;
     const down = await serve((_req, res) => {

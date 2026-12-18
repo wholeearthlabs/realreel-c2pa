@@ -2,7 +2,6 @@ import { Builder, CallbackSigner, Context, type DestinationBufferAsset } from "@
 import type { Manifest } from "@contentauth/c2pa-types";
 import { WEB_UPLOAD_LABEL } from "@realreel/c2pa-trust-core";
 import {
-  pemBundle,
   trustSettings,
   type EngineSettings,
   type MediaAsset,
@@ -16,11 +15,6 @@ import type { SigningKey } from "./signing-key.js";
  * validators still trust a signature it stamped once the certificate lapses.
  * DigiCert's general service isn't. */
 const TIMESTAMP_AUTHORITIES = ["https://ts-c2pa.ssl.com/ecc", "http://timestamp.digicert.com"];
-
-/** Whose timestamps on the original a claim may record as trusted: the C2PA TSA
- * list's and DigiCert's. The verifier also accepts SSL.com's general service,
- * for the app's uploads. */
-const RECORDED_TSA_ROOTS = new Set(["c2pa-tsa-list", "digicert-tsa"]);
 
 // Room in the signature box for the timestamp token and COSE headers, on top
 // of the certificate chain. The engine pads what's left.
@@ -111,13 +105,14 @@ async function signOnce(
 
 // Same values as the native modules' SIGN_SETTINGS_JSON.
 function signingSettings(
-  { signerAnchorsPem, tsaRoots }: TrustConfig,
+  trustConfig: TrustConfig,
   timestampAuthority: string | undefined,
   thumbnailLongEdge: number | undefined,
 ): EngineSettings {
-  const tsaAnchorsPem = pemBundle(tsaRoots.filter(({ id }) => RECORDED_TSA_ROOTS.has(id)));
   return {
-    ...trustSettings({ signerAnchorsPem, tsaAnchorsPem }),
+    // The verifier's own roots. It refuses an upload that records as untrusted
+    // a capture it trusts, when an Update Manifest sits between the two.
+    ...trustSettings(trustConfig),
     // The host alone: c2pa-rs matches no request against an entry with a path.
     core: { allowedNetworkHosts: timestampAuthority ? [new URL(timestampAuthority).origin] : [] },
     verify: {
