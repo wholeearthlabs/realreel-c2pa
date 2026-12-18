@@ -3,6 +3,7 @@
 // file. A post whose credentials can't be built on gets its copy unsigned.
 
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { getActiveManifest } from "@realreel/c2pa-trust-core";
 import { diffRemovedMetadata, inventoryJpegMetadata } from "@realreel/c2pa-trust-core/upload";
 import {
@@ -10,6 +11,7 @@ import {
   readOriginalStore,
   readSignatureTime,
   sniffContainer,
+  type MediaAsset,
   type TrustConfig,
 } from "@realreel/verifier/original";
 import * as Sentry from "@sentry/node";
@@ -20,7 +22,8 @@ import { buildCopyManifest } from "./manifest.js";
 import { signManifest } from "./sign-manifest.js";
 import type { SignerDeps } from "./signer.js";
 import { downloadOriginal, parseStorageUrl } from "./storage.js";
-import { watermarkPhoto } from "./transcoder.js";
+import { watermarkPhoto, watermarkVideo } from "./transcoder.js";
+import { readVideoMetadata } from "./video-metadata.js";
 
 /** What the app sends the watermark service, from get-watermark-token. */
 export interface CopyRequest {
@@ -67,17 +70,17 @@ const RETIRED_ROOT_UNTIL = new Date("2026-09-21T00:00:00Z");
 /** Why a signed copy can't be made of this post, or null when it can. A quiet
  * reason is expected and not reported. */
 async function refuseParent(
-  post: Buffer,
+  post: MediaAsset,
   trustConfig: TrustConfig,
 ): Promise<{ reason: string; quiet: boolean } | null> {
   let store;
   try {
-    store = await readOriginalStore({ buffer: post, mimeType: "image/jpeg" }, trustConfig);
+    store = await readOriginalStore(post, trustConfig);
   } catch (e) {
     return { reason: `unreadable manifest: ${String(e)}`, quiet: false };
   }
-  // A video's poster.
-  if (!store) return { reason: "no manifest", quiet: true };
+  // A JPEG without one is a video's poster.
+  if (!store) return { reason: "no manifest", quiet: post.mimeType === "image/jpeg" };
   const active = getActiveManifest(store);
   const failures = (store.validation_status ?? []).map(({ code }) => code);
   if (failures.length > 0) {
@@ -97,10 +100,29 @@ async function refuseParent(
 }
 
 export interface Copy {
-  jpeg: Buffer;
+  bytes: Buffer;
+  contentType: "image/jpeg" | "video/mp4";
   signed: boolean;
   /** Its file name, which its manifest also gives. */
   title: string;
+}
+
+/** Who a copy is made for. */
+export interface Caller {
+  /** Aborts when they leave. */
+  signal: AbortSignal;
+  /** Hears how much of a video is encoded, 0 to 1. */
+  onProgress?: (fraction: number) => void;
+}
+
+interface Entry {
+  copy: Promise<Copy>;
+  madeAt: number;
+  /** 0 until the copy is finished. */
+  bytes: number;
+  callers: Set<Caller>;
+  encoded: number | null;
+  stop: AbortController;
 }
 
 /** A token's life. */
@@ -110,35 +132,66 @@ const KEEP_BYTES = 100 * 1024 * 1024;
 /**
  * Finished copies, each kept for a token's life. The same request again, or a
  * new token for the same post, gets the same file, with no drawing, signature
- * or timestamp. Requests that arrive together share one copy. A copy that
- * failed is not kept.
+ * or timestamp. Requests that arrive together share one copy, which stops when
+ * the last of them leaves. A copy that failed is not kept.
  */
 export class CopyCache {
-  private readonly copies = new Map<string, { copy: Promise<Copy>; madeAt: number; bytes: number }>();
+  private readonly copies = new Map<string, Entry>();
   private bytes = 0;
 
   constructor(private readonly now = Date.now) {}
 
-  get(request: CopyRequest, label: Label, make: () => Promise<Copy>): Promise<Copy> {
+  async get(
+    request: CopyRequest,
+    label: Label,
+    caller: Caller,
+    make: (work: Required<Caller>) => Promise<Copy>,
+  ): Promise<Copy> {
     this.forgetOld();
     const { mediaId, mediaUrl, username, avatarUrl, url, qrEnabled } = request;
     const key = JSON.stringify([mediaId, mediaUrl, username, avatarUrl ?? "", url, label, qrEnabled === true]);
-    const kept = this.copies.get(key);
-    if (kept) return kept.copy;
-    const entry = { copy: make(), madeAt: this.now(), bytes: 0 };
+    const entry = this.copies.get(key) ?? this.start(key, make);
+    entry.callers.add(caller);
+    if (entry.bytes === 0 && entry.encoded !== null) caller.onProgress?.(entry.encoded);
+    const left = new Promise<never>((_, reject) => {
+      caller.signal.addEventListener("abort", () => reject(caller.signal.reason as Error), { once: true });
+    });
+    try {
+      return await Promise.race([entry.copy, left]);
+    } finally {
+      entry.callers.delete(caller);
+      if (entry.callers.size === 0 && entry.bytes === 0) {
+        if (this.copies.get(key) === entry) this.copies.delete(key);
+        entry.stop.abort();
+      }
+    }
+  }
+
+  private start(key: string, make: (work: Required<Caller>) => Promise<Copy>): Entry {
+    const stop = new AbortController();
+    const onProgress = (fraction: number) => {
+      entry.encoded = fraction;
+      for (const caller of entry.callers) caller.onProgress?.(fraction);
+    };
+    const entry: Entry = {
+      copy: make({ signal: stop.signal, onProgress }),
+      madeAt: this.now(),
+      bytes: 0,
+      callers: new Set(),
+      encoded: null,
+      stop,
+    };
     this.copies.set(key, entry);
     entry.copy.then(
-      ({ jpeg }) => {
+      ({ bytes }) => {
         if (this.copies.get(key) !== entry) return;
-        entry.bytes = jpeg.length;
-        this.bytes += jpeg.length;
+        entry.bytes = bytes.length;
+        this.bytes += bytes.length;
         this.forgetOld();
       },
-      () => {
-        if (this.copies.get(key) === entry) this.copies.delete(key);
-      },
+      () => {}, // Each caller gets the failure from `get`.
     );
-    return entry.copy;
+    return entry;
   }
 
   /** From the oldest, the Map's first. */
@@ -151,38 +204,47 @@ export class CopyCache {
   }
 }
 
-/** A copy takes about a second. This bounds one whose transcoder hangs, which
- * would otherwise keep everyone asking for it waiting. */
-const DRAW_TIMEOUT_MS = 60_000;
+/** The media bucket's own limit. */
+const MAX_VIDEO_BYTES = 75 * 1024 * 1024;
 
-/** The post's photo, or a video's poster, with the watermark on it: signed
- * when the post's credentials allow. Throws SignerError for a request that
- * can't be served. */
+/** A photo takes about a second, a minute of HDR video about one minute. This
+ * bounds one whose transcoder hangs, which would otherwise keep everyone
+ * asking for it waiting. */
+const DRAW_TIMEOUT_MS = { "image/jpeg": 60_000, "video/mp4": 240_000 };
+
+/** The post's photo or video, or a video's poster, with the watermark on it:
+ * signed when the post's credentials allow. Throws SignerError for a request
+ * that can't be served. */
 export async function makeCopy(
   request: CopyRequest,
   label: Label,
-  title: string,
   deps: SignerDeps,
   config: Pick<Config, "assetStorageHostAllowlist" | "isProduction" | "maxPhotoBytes">,
+  { signal, onProgress }: Required<Caller>,
 ): Promise<Copy> {
   const postAt = parseStorageUrl(request.mediaUrl, "post", config);
   const avatarAt = request.avatarUrl ? parseStorageUrl(request.avatarUrl, "avatar", config) : null;
+  const isVideo = postAt.path.endsWith(".mp4");
+  const contentType = isVideo ? "video/mp4" : "image/jpeg";
+  const title = `realreel-${request.username.slice(1)}-${Date.now()}.${isVideo ? "mp4" : "jpg"}`;
   const [post, avatar] = await Promise.all([
-    downloadOriginal(postAt, config.maxPhotoBytes),
+    downloadOriginal(postAt, isVideo ? MAX_VIDEO_BYTES : config.maxPhotoBytes),
     avatarAt && downloadOriginal(avatarAt, config.maxPhotoBytes),
   ]);
-  if (sniffContainer(post) !== "jpeg") throw new SignerError("UNSUPPORTED_MEDIA", "the post is not a JPEG");
+  if (sniffContainer(post) !== (isVideo ? "isobmff" : "jpeg")) {
+    throw new SignerError("UNSUPPORTED_MEDIA", `the post is not ${contentType}`);
+  }
 
-  const [drawn, refusal] = await Promise.all([
-    watermarkPhoto(
-      deps,
-      post,
-      avatar,
-      { username: request.username, label, qrUrl: request.qrEnabled ? request.url : null },
-      AbortSignal.timeout(DRAW_TIMEOUT_MS),
-    ),
-    refuseParent(post, deps.trustConfig),
+  signal.throwIfAborted();
+  const drawing = { post, avatar, username: request.username, label, qrUrl: request.qrEnabled ? request.url : null };
+  const drawingSignal = AbortSignal.any([signal, AbortSignal.timeout(DRAW_TIMEOUT_MS[contentType])]);
+  const [{ bytes: drawn, thumbnail }, refusal] = await Promise.all([
+    isVideo
+      ? watermarkVideo(deps, drawing, drawingSignal, onProgress)
+      : watermarkPhoto(deps, drawing, drawingSignal).then((bytes) => ({ bytes, thumbnail: undefined })),
+    refuseParent({ buffer: post, mimeType: contentType }, deps.trustConfig),
   ]);
+  const unsigned: Copy = { bytes: drawn, contentType, signed: false, title };
   if (refusal) {
     if (!refusal.quiet) {
       Sentry.captureMessage("copy_unsigned", {
@@ -191,28 +253,43 @@ export async function makeCopy(
         extra: { reason: refusal.reason, post: postAt.path },
       });
     }
-    return { jpeg: drawn, signed: false, title };
+    return unsigned;
   }
+  signal.throwIfAborted();
   try {
-    const removed = diffRemovedMetadata(
-      inventoryJpegMetadata(post.toString("latin1"), piexif.TAGS),
-      inventoryJpegMetadata(drawn.toString("latin1"), piexif.TAGS),
-    );
-    const jpeg = await signManifest(
+    const removed = await (isVideo ? lostFromVideo(post, drawn) : lostFromPhoto(post, drawn));
+    const bytes = await signManifest(
       {
-        manifest: buildCopyManifest(title, deps.version, removed),
-        original: { asset: { buffer: post, mimeType: "image/jpeg" }, title: postAt.path.split("/")[1]! },
-        output: { buffer: drawn, mimeType: "image/jpeg" },
-        // The default 1024 would add about 180 KB.
+        manifest: buildCopyManifest(contentType, title, deps.version, removed),
+        original: { asset: { buffer: post, mimeType: contentType }, title: postAt.path.split("/")[1]! },
+        output: { buffer: drawn, mimeType: contentType },
+        cover: thumbnail,
+        // For a photo. The default 1024 would add about 180 KB.
         thumbnailLongEdge: 256,
         trustConfig: deps.trustConfig,
         key: deps.key,
       },
       deps.timestampAuthorities,
     );
-    return { jpeg, signed: true, title };
+    return { ...unsigned, bytes, signed: true };
   } catch (e) {
     Sentry.captureException(e, { tags: { stage: "copy_sign" }, extra: { post: postAt.path } });
-    return { jpeg: drawn, signed: false, title };
+    return unsigned;
   }
+}
+
+// The names of the metadata a post carried and its copy doesn't.
+
+const lostFromPhoto = (post: Buffer, copy: Buffer): string[] =>
+  diffRemovedMetadata(
+    inventoryJpegMetadata(post.toString("latin1"), piexif.TAGS),
+    inventoryJpegMetadata(copy.toString("latin1"), piexif.TAGS),
+  );
+
+async function lostFromVideo(post: Buffer, copy: Buffer): Promise<string[]> {
+  const [before, after] = [await readVideoMetadata(post), await readVideoMetadata(copy)];
+  const sameLocation = isDeepStrictEqual(before.coordinates, after.coordinates);
+  return [...before.names]
+    .filter((name) => !after.names.has(name) || (name === "location" && !sameLocation))
+    .sort();
 }

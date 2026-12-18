@@ -21,8 +21,10 @@ import { JPEG_QUALITY, type PhotoEdits, type ProcessedPhoto } from "./photo.js";
 
 const APP_NAME = "RealReel";
 const C2PA_SPEC_VERSION = "2.4.0";
-/** Names the claim thumbnail of a video, the cover frame the person chose. */
+/** Names the claim thumbnail of a video. The engine makes a photo's itself. */
 export const COVER_RESOURCE = "cover.jpg";
+const VIDEO_THUMBNAIL = { thumbnail: { format: "image/jpeg", identifier: COVER_RESOURCE } };
+const TO_MP4 = { action: "c2pa.transcoded", parameters: { "org.realreel.format": "video/mp4" } };
 
 type Capture = Extract<CaptureGateResult, { ok: true }>;
 
@@ -91,17 +93,19 @@ export function buildUploadManifest(upload: UploadDetails): Manifest {
     format: declared.format,
     title: upload.title,
     assertions,
-    // The engine makes a photo's thumbnail itself.
-    ...(declared.format === "video/mp4"
-      ? { thumbnail: { format: "image/jpeg", identifier: COVER_RESOURCE } }
-      : {}),
+    ...(declared.format === "video/mp4" ? VIDEO_THUMBNAIL : {}),
     ...(redactions.length > 0 ? { redactions } : {}),
   } as unknown as Manifest;
 }
 
 /** A shared copy: the post with the watermark drawn on it. The engine adds
  * `c2pa.opened` for the post, its parent. */
-export function buildCopyManifest(title: string, version: string, removedMetadata: string[]): Manifest {
+export function buildCopyManifest(
+  format: Declared["format"],
+  title: string,
+  version: string,
+  removedMetadata: string[],
+): Manifest {
   const actions: object[] = [
     {
       action: "c2pa.edited",
@@ -109,6 +113,8 @@ export function buildCopyManifest(title: string, version: string, removedMetadat
       // A change made by algorithm without changing the main content (IPTC).
       digitalSourceType: "http://cv.iptc.org/newscodes/digitalsourcetype/algorithmicallyEnhanced",
     },
+    // A photo is re-encoded under the watermark alone.
+    ...(format === "video/mp4" ? [TO_MP4] : []),
   ];
   if (removedMetadata.length > 0) {
     actions.push({
@@ -119,11 +125,12 @@ export function buildCopyManifest(title: string, version: string, removedMetadat
   return {
     claim_generator: `${APP_NAME}/${version}`,
     claim_generator_info: [{ name: APP_NAME, version, specVersion: C2PA_SPEC_VERSION }],
-    format: "image/jpeg",
+    format,
     title,
     assertions: [
       { label: "c2pa.actions.v2", data: { actions, allActionsIncluded: true }, created: true },
     ],
+    ...(format === "video/mp4" ? VIDEO_THUMBNAIL : {}),
   } as unknown as Manifest;
 }
 
@@ -177,7 +184,7 @@ export function declareVideo(
       },
       orientation(capture, rotation, false),
       clip.resized ? resized(clip) : null,
-      { action: "c2pa.transcoded", parameters: { "org.realreel.format": "video/mp4" } },
+      TO_MP4,
     ].filter((edit) => edit !== null),
     removedMetadata,
     metadata: {

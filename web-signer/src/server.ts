@@ -218,35 +218,40 @@ function addCopyRoute(fastify: FastifyInstance, config: Config, tokenKey: string
     async (req, reply) => {
       const { body } = req;
       const { label } = checkToken(body, tokenKey);
-      // The person cancelled, or closed the share sheet. The copy is finished
-      // all the same, as another request may be waiting for it.
+      // The person cancelled, or closed the share sheet.
       const gone = new AbortController();
       reply.raw.on("close", () => {
         if (!reply.raw.writableFinished) gone.abort();
       });
-      const copy = copies.get(body, label, () => {
-        const title = `realreel-${body.username.slice(1)}-${Date.now()}.jpg`;
-        return makeCopy(body, label, title, deps, config);
-      });
+      const getCopy = (onProgress?: (fraction: number) => void) =>
+        copies.get(body, label, { signal: gone.signal, onProgress }, (work) =>
+          makeCopy(body, label, deps, config, work),
+        );
       if (!body.progress) {
-        const { jpeg, title } = await copy;
-        return reply
-          .type("image/jpeg")
-          .header("content-disposition", `attachment; filename="${title}"`)
-          .send(jpeg);
+        try {
+          const { bytes, contentType, title } = await getCopy();
+          return reply
+            .type(contentType)
+            .header("content-disposition", `attachment; filename="${title}"`)
+            .send(bytes);
+        } catch (e) {
+          if (gone.signal.aborted) return reply.hijack();
+          throw e;
+        }
       }
 
       reply.hijack();
       const res = reply.raw;
       res.writeHead(200, { "content-type": STREAM_CONTENT_TYPE, "cache-control": "no-store" });
       const send = (event: object) => res.write(`${JSON.stringify(event)}\n`);
-      const preparing = { type: "progress", stage: "preparing" };
-      send(preparing);
-      const heartbeat = setInterval(() => send(preparing), HEARTBEAT_MS);
+      let latest: object;
+      const progress = (stage: object) => send((latest = { type: "progress", ...stage }));
+      progress({ stage: "preparing" });
+      const heartbeat = setInterval(() => send(latest), HEARTBEAT_MS);
       try {
-        const { jpeg } = await copy;
-        send({ type: "ready", contentType: "image/jpeg", size: jpeg.length });
-        res.end(jpeg);
+        const { bytes, contentType } = await getCopy((fraction) => progress({ stage: "encoding", fraction }));
+        send({ type: "ready", contentType, size: bytes.length });
+        res.end(bytes);
       } catch (e) {
         if (!gone.signal.aborted) {
           if (e instanceof SignerError || e instanceof VerifyError) reportRefusal(e);

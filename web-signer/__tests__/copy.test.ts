@@ -1,15 +1,24 @@
+import { execFileSync } from "node:child_process";
 import { createHmac } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import sharp from "sharp";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { CopyRequest } from "../src/copy.js";
 import { buildServer } from "../src/server.js";
 import { signPhoto, type SignerDeps, type SignPhotoRequest } from "../src/signer.js";
+import { checkOutline, signVideo } from "../src/video.js";
+import { readVideoMetadata } from "../src/video-metadata.js";
 import {
   CHALLENGE,
   fixture,
   makeCapture,
+  makeVideoCapture,
+  noDeadline,
+  outlineOf,
   readStore,
   recordedTrust,
   serve,
@@ -23,7 +32,9 @@ import {
 
 const POST = "/storage/v1/object/public/media/user-1/1800000000000.jpg";
 const APP_POST = "/storage/v1/object/public/media/user-1/1800000000002.jpg";
+const VIDEO_POST = "/storage/v1/object/public/media/user-1/1800000000001.mp4";
 const POSTER = "/storage/v1/object/public/media/user-1/1800000000001_thumb.jpg";
+const LONG_VIDEO = "/storage/v1/object/public/media/user-1/1800000000003.mp4";
 const { secret, tokenKey } = testConfig.watermark!;
 
 let storage: { server: Server; url: string };
@@ -32,6 +43,7 @@ let transcoder: { close: () => void; url: string };
 let deps: SignerDeps;
 let app: FastifyInstance;
 const files = new Map<string, Buffer>();
+const dir = mkdtempSync(join(tmpdir(), "web-signer-copy-"));
 
 beforeAll(async () => {
   useWatermarkAssets();
@@ -46,14 +58,37 @@ beforeAll(async () => {
   files.set(POST, posted.jpeg);
   files.set(APP_POST, fixture("realreel-uploaded.jpg"));
   files.set(POSTER, await sharp({ create: { width: 64, height: 64, channels: 3, background: "gray" } }).jpeg().toBuffer());
+  const capture = join(dir, "capture.mov");
+  writeFileSync(capture, await makeVideoCapture());
+  const video = await signVideo(
+    {
+      original: { path: capture, mimeType: "video/quicktime", title: "original.mov" },
+      outputTitle: "1800000000001.mp4",
+      edits: { clip: null, rotation: 0, cover: 1 },
+      location: "precise",
+      challenge: CHALLENGE,
+    },
+    deps,
+    noDeadline,
+  );
+  files.set(VIDEO_POST, video.mp4);
+  // Two minutes at full size, so there is time to leave.
+  const [second, long] = [join(dir, "second.mp4"), join(dir, "long.mp4")];
+  const ffmpeg = (...args: string[]) => execFileSync("ffmpeg", ["-v", "error", ...args]);
+  ffmpeg("-f", "lavfi", "-i", "color=gray:s=1920x1080:r=30", "-t", "1", "-pix_fmt", "yuv420p", second);
+  ffmpeg("-stream_loop", "119", "-i", second, "-c", "copy", long);
+  files.set(LONG_VIDEO, readFileSync(long));
   const config = { ...testConfig, assetStorageHostAllowlist: new Set([new URL(storage.url).host]) };
   app = buildServer(config, deps);
 });
 afterAll(async () => {
+  // fetch opens a spare one after a cancel.
+  app.server.closeAllConnections();
   await app.close();
   storage.server.close();
   tsa.server.close();
   transcoder.close();
+  rmSync(dir, { recursive: true });
 });
 
 const upload = (bytes: Buffer, outputTitle: string): SignPhotoRequest => ({
@@ -108,22 +143,88 @@ it("records the timestamp DigiCert gave an app's post as trusted", async () => {
   expect(await recordedTrust(answer.rawPayload)).toEqual(["signingCredential.trusted", "timeStamp.trusted"]);
 });
 
-it("streams progress, then the copy", async () => {
-  const answer = await ask({ ...copyRequest(), progress: true });
-  expect(answer.headers["content-type"]).toBe("application/vnd.realreel.watermark-stream");
-  const body = answer.rawPayload;
+/** The lines before a streamed copy, and the copy. */
+function readStream(body: Buffer): { lines: object[]; copy: Buffer } {
   const lines = [];
   let at = 0;
   for (let end = body.indexOf(10); end >= 0; end = body.indexOf(10, at)) {
-    const event = JSON.parse(body.subarray(at, end).toString()) as { type: string; size?: number };
+    const event = JSON.parse(body.subarray(at, end).toString()) as { type: string };
     lines.push(event);
     at = end + 1;
     if (event.type === "ready") break;
   }
+  return { lines, copy: body.subarray(at) };
+}
+
+it("streams progress, then the copy", async () => {
+  const answer = await ask({ ...copyRequest(), progress: true });
+  expect(answer.headers["content-type"]).toBe("application/vnd.realreel.watermark-stream");
+  const { lines, copy } = readStream(answer.rawPayload);
   expect(lines).toEqual([
     { type: "progress", stage: "preparing" },
-    { type: "ready", contentType: "image/jpeg", size: body.length - at },
+    { type: "ready", contentType: "image/jpeg", size: copy.length },
   ]);
+});
+
+it("signs a copy of a video with all its metadata, which can't be posted", async () => {
+  const answer = await ask({ ...copyRequest(VIDEO_POST, { label: "labeled-video" }), qrEnabled: true, progress: true });
+  const { lines, copy } = readStream(answer.rawPayload);
+  expect(lines).toContainEqual({ type: "progress", stage: "encoding", fraction: expect.any(Number) });
+  expect(lines.at(-1)).toEqual({ type: "ready", contentType: "video/mp4", size: copy.length });
+
+  const store = await readStore(copy, "video/mp4");
+  const active = store.manifests![store.active_manifest!]!;
+  const actions = active.assertions!.find((a) => a.label === "c2pa.actions.v2")!.data as { actions: object[] };
+  // No c2pa.edited.metadata: nothing is lost.
+  expect(actions.actions).toMatchObject([
+    { action: "c2pa.opened" },
+    { action: "c2pa.edited", description: "Visible RealReel watermark" },
+    { action: "c2pa.transcoded", parameters: { "org.realreel.format": "video/mp4" } },
+  ]);
+  expect(active.ingredients).toMatchObject([{ title: "1800000000001.mp4", relationship: "parentOf" }]);
+  const { names, coordinates, creationTime } = await readVideoMetadata(files.get(VIDEO_POST)!);
+  expect(coordinates).not.toBeNull();
+  expect(await readVideoMetadata(copy)).toMatchObject({ names, coordinates, creationTime });
+
+  await expect(verifyUpload(copy, "precise", deps, "video/mp4")).rejects.toThrow();
+  expect(await checkOutline({ buffer: outlineOf(copy), mimeType: "video/mp4" }, deps.trustConfig)).toMatchObject({
+    ok: false,
+    reason: "EDITED",
+  });
+});
+
+it("stops a video's encode when the last person waiting for it leaves", async () => {
+  // This process runs the transcoder too.
+  const encodes = () =>
+    execFileSync("ps", ["-A", "-o", "ppid=,args="])
+      .toString()
+      .split("\n")
+      .filter((line) => line.trim().startsWith(`${process.pid} `) && line.includes("drawn.mp4")).length;
+  await app.listen({ port: 0, host: "127.0.0.1" });
+  const start = async () => {
+    const leave = new AbortController();
+    const answer = await fetch(`${app.listeningOrigin}/watermark`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+      body: JSON.stringify({ ...copyRequest(LONG_VIDEO), progress: true }),
+      signal: leave.signal,
+    });
+    const reader = answer.body!.getReader();
+    const encoding = async () => {
+      while (!Buffer.from((await reader.read()).value!).includes('"encoding"'));
+    };
+    await encoding();
+    return { encoding, leave: () => leave.abort() };
+  };
+  const first = await start();
+  const second = await start();
+  expect(encodes()).toBe(1);
+  first.leave();
+  await second.encoding();
+  await second.encoding();
+  expect(encodes()).toBe(1);
+  second.leave();
+  await vi.waitFor(() => expect(encodes()).toBe(0), { timeout: 1000 });
 });
 
 it("makes a post's copy once, for each token that asks within its life", async () => {

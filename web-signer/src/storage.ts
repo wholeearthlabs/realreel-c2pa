@@ -16,8 +16,8 @@ const PATHS = {
   output: new RegExp(`^/storage/v1/object/upload/sign/media/${object("jpg|mp4")}$`),
   // What a video job tells the browser: its result, and stills to trim by.
   report: new RegExp(`^/storage/v1/object/upload/sign/web-originals/${object("jpg|json")}$`),
-  // A post's photo or video poster, and a profile picture, in the public bucket.
-  post: new RegExp(`^/storage/v1/object/public/media/${object("jpg")}$`),
+  // A post's photo, video or video poster, and a profile picture, in the public bucket.
+  post: new RegExp(`^/storage/v1/object/public/media/${object("jpg|mp4")}$`),
   avatar: new RegExp(`^/storage/v1/object/public/media/${object("jpg|jpeg|png|webp")}$`),
 };
 
