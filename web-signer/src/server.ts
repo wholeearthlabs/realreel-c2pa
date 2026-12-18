@@ -6,6 +6,8 @@
 //            with a video's duration
 //   sign           { originalUrl, outputUrl, rotation, mirrored, location, challenge }
 //          → { outputPath, width, height, locationLabel }
+//   watermark      a shared copy, for the watermark service alone, which
+//                  passes on the app's request and answers with what this sends
 //
 // Errors are { errorCode, detail }: 400 for a bad request, 401, 422 for a photo
 // this service won't sign, 502 when storage fails, 503 when a camera vendor's
@@ -28,6 +30,7 @@ import { kmsKey } from "./kms.js";
 import { describeUpload, initObservability, reportRefusal } from "./observability.js";
 import type { PhotoEdits } from "./photo.js";
 import { CHALLENGE, ROTATION } from "./schemas.js";
+import { checkToken, CopyCache, makeCopy, type CopyRequest } from "./copy.js";
 import { checkPhoto, signPhoto, type SignerDeps } from "./signer.js";
 import { pemKey, signingKey } from "./signing-key.js";
 import { downloadOriginal, parseStorageUrl, uploadOutput, type StorageObject } from "./storage.js";
@@ -68,6 +71,28 @@ const SIGN_BODY = {
   },
 };
 
+const URL_FIELD = { type: "string", maxLength: 2048 };
+const COPY_BODY = {
+  type: "object",
+  required: ["mediaId", "mediaUrl", "username", "url", "token"],
+  additionalProperties: false,
+  properties: {
+    mediaId: { type: "string", maxLength: 64 },
+    mediaUrl: URL_FIELD,
+    avatarUrl: { anyOf: [URL_FIELD, { type: "null" }] },
+    username: { type: "string", pattern: "^@[\\w.-]{1,59}$" },
+    url: URL_FIELD,
+    token: { type: "string", maxLength: 256 },
+    qrEnabled: { type: "boolean" },
+    progress: { type: "boolean" },
+  },
+};
+
+// The app's lib/watermarkStream.ts reads this: lines of JSON, then after
+// `ready` exactly `size` bytes of the file.
+const STREAM_CONTENT_TYPE = "application/vnd.realreel.watermark-stream";
+const HEARTBEAT_MS = 2_000;
+
 interface SignBody extends PhotoEdits {
   originalUrl: string;
   outputUrl: string;
@@ -85,10 +110,11 @@ export function buildServer(config: Config, deps: SignerDeps): FastifyInstance {
 
   fastify.get("/healthz", async () => ({ ok: true }));
   if (config.role !== "video") {
-    const { sharedSecret } = config;
-    if (!sharedSecret) throw new Error("no shared secret");
-    requireSecret(fastify, sharedSecret);
+    const { sharedSecret, watermark } = config;
+    if (!sharedSecret || !watermark) throw new Error("no shared secret");
+    requireSecret(fastify, sharedSecret, watermark.secret);
     addRoutes(fastify, config, deps);
+    addCopyRoute(fastify, config, watermark.tokenKey, deps);
     const toItself: AddTask = async (route, payload) => {
       const headers = { authorization: `Bearer ${sharedSecret}` };
       fastify
@@ -117,11 +143,14 @@ export function buildServer(config: Config, deps: SignerDeps): FastifyInstance {
   return fastify;
 }
 
-/** On every route but liveness, before the body is parsed. */
-function requireSecret(fastify: FastifyInstance, secret: string): void {
-  const expected = Buffer.from(`Bearer ${secret}`);
+/** On every route but liveness, before the body is parsed. The watermark
+ * service is public, so its secret opens its route alone. */
+function requireSecret(fastify: FastifyInstance, secret: string, watermarkSecret: string): void {
+  const bearer = (value: string) => Buffer.from(`Bearer ${value}`);
   fastify.addHook("onRequest", async (req, reply) => {
-    if (req.routeOptions.url === "/healthz") return;
+    const route = req.routeOptions.url;
+    if (route === "/healthz") return;
+    const expected = bearer(route === "/watermark" ? watermarkSecret : secret);
     const given = Buffer.from(req.headers.authorization ?? "");
     if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
       return reply.status(401).send({ errorCode: "UNAUTHORIZED" });
@@ -179,6 +208,58 @@ function addRoutes(fastify: FastifyInstance, config: Config, deps: SignerDeps): 
     await uploadOutput(output, jpeg, "image/jpeg");
     return { outputPath: output.path, ...signed };
   });
+}
+
+function addCopyRoute(fastify: FastifyInstance, config: Config, tokenKey: string, deps: SignerDeps): void {
+  const copies = new CopyCache();
+  fastify.post<{ Body: CopyRequest & { progress?: boolean } }>(
+    "/watermark",
+    { schema: { body: COPY_BODY } },
+    async (req, reply) => {
+      const { body } = req;
+      const { label } = checkToken(body, tokenKey);
+      // The person cancelled, or closed the share sheet. The copy is finished
+      // all the same, as another request may be waiting for it.
+      const gone = new AbortController();
+      reply.raw.on("close", () => {
+        if (!reply.raw.writableFinished) gone.abort();
+      });
+      const copy = copies.get(body, label, () => {
+        const title = `realreel-${body.username.slice(1)}-${Date.now()}.jpg`;
+        return makeCopy(body, label, title, deps, config);
+      });
+      if (!body.progress) {
+        const { jpeg, title } = await copy;
+        return reply
+          .type("image/jpeg")
+          .header("content-disposition", `attachment; filename="${title}"`)
+          .send(jpeg);
+      }
+
+      reply.hijack();
+      const res = reply.raw;
+      res.writeHead(200, { "content-type": STREAM_CONTENT_TYPE, "cache-control": "no-store" });
+      const send = (event: object) => res.write(`${JSON.stringify(event)}\n`);
+      const preparing = { type: "progress", stage: "preparing" };
+      send(preparing);
+      const heartbeat = setInterval(() => send(preparing), HEARTBEAT_MS);
+      try {
+        const { jpeg } = await copy;
+        send({ type: "ready", contentType: "image/jpeg", size: jpeg.length });
+        res.end(jpeg);
+      } catch (e) {
+        if (!gone.signal.aborted) {
+          if (e instanceof SignerError || e instanceof VerifyError) reportRefusal(e);
+          else Sentry.captureException(e);
+          req.log.error(e);
+          send({ type: "error", error: "Processing failed" });
+        }
+        res.end();
+      } finally {
+        clearInterval(heartbeat);
+      }
+    },
+  );
 }
 
 async function main(): Promise<void> {

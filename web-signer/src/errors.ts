@@ -21,7 +21,7 @@ export class SignerError extends Error {
   constructor(
     readonly code: SignerErrorCode,
     readonly detail: string,
-    readonly status: 400 | 422 | 502 = 422,
+    readonly status: 400 | 401 | 422 | 502 = 422,
     options?: ErrorOptions,
   ) {
     super(`${code}: ${detail}`, options);

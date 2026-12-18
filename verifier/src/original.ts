@@ -27,6 +27,9 @@ export { VerifyError, VerifyErrorCode };
 export { sniffContainer } from "./container-sniff.js";
 export { C2PA_SIGNING_EKU_CONFIG, type MediaAsset } from "./verify.js";
 export { loadTrustConfig } from "./trust/loader.js";
+// For the web-signer's check of a post it signs a copy of.
+export { readSignatureTime } from "./cert-validity.js";
+export { identifyTrustSource } from "./trust/dispatcher.js";
 export type { TrustConfig } from "./trust/types.js";
 
 /** The original's manifest store, read offline. Null when the file carries no

@@ -99,6 +99,34 @@ export function buildUploadManifest(upload: UploadDetails): Manifest {
   } as unknown as Manifest;
 }
 
+/** A shared copy: the post with the watermark drawn on it. The engine adds
+ * `c2pa.opened` for the post, its parent. */
+export function buildCopyManifest(title: string, version: string, removedMetadata: string[]): Manifest {
+  const actions: object[] = [
+    {
+      action: "c2pa.edited",
+      description: "Visible RealReel watermark",
+      // A change made by algorithm without changing the main content (IPTC).
+      digitalSourceType: "http://cv.iptc.org/newscodes/digitalsourcetype/algorithmicallyEnhanced",
+    },
+  ];
+  if (removedMetadata.length > 0) {
+    actions.push({
+      action: "c2pa.edited.metadata",
+      parameters: { "org.realreel.removed": removedMetadata },
+    });
+  }
+  return {
+    claim_generator: `${APP_NAME}/${version}`,
+    claim_generator_info: [{ name: APP_NAME, version, specVersion: C2PA_SPEC_VERSION }],
+    format: "image/jpeg",
+    title,
+    assertions: [
+      { label: "c2pa.actions.v2", data: { actions, allActionsIncluded: true }, created: true },
+    ],
+  } as unknown as Manifest;
+}
+
 const orientation = (capture: Capture, rotation: number, mirrored: boolean) =>
   orientationAction(rotation, mirrored, stage2DigitalSourceType(capture.parentDigitalSourceType));
 

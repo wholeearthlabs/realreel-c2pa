@@ -5,8 +5,9 @@ key, so this service makes the upload (Stage 2) manifest instead of the phone.
 
 An original must pass the app's capture gate and the verifier's own checks. The
 service then applies the person's edits and signs a manifest that wraps the
-original and declares each one. The [transcoder](../transcoder) makes the clip of
-a video.
+original and declares each one. It also signs the copies people share of a post,
+with a visible watermark, as an edit of the posted file. The
+[transcoder](../transcoder) makes the clip of a video and draws the watermark.
 
 | Route                          | Does                                                   |
 | ------------------------------ | ------------------------------------------------------ |
@@ -14,6 +15,7 @@ a video.
 | `/check-outline`               | Check a video without its media data, before an upload |
 | `/sign-video`, `/video-stills` | Queue work on a whole video, which is checked again    |
 | `/jobs/…`                      | Do the queued work and store the result as a JSON file |
+| `/watermark`                   | Make a post's shared copy, for the watermark service   |
 
 Request shapes are in [`src/server.ts`](./src/server.ts) and
 [`src/video-jobs.ts`](./src/video-jobs.ts), settings in
@@ -35,6 +37,10 @@ startup and again to renew it. Their service account may sign with the key and
 read its public key, and has `roles/run.invoker` on the transcoder, which is
 deployed with `--no-allow-unauthenticated`.
 
+The watermark service calls `/watermark` on the main service with a secret of its
+own (`WATERMARK_SIGNER_SECRET`), and each request carries a token that
+`get-watermark-token` sealed with `WATERMARK_HMAC`.
+
 ## Run it
 
 ```bash
@@ -42,4 +48,4 @@ make web-signer-dev          # port 8790, every route, with a throwaway certific
 npm run test:web-signer      # signs and verifies uploads, offline
 ```
 
-Needs `openssl` and, for videos, `ffmpeg`.
+Needs `openssl`, `ffmpeg`, ImageMagick and libjpeg-turbo's tools.
