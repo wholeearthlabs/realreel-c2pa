@@ -8,7 +8,8 @@ import { getActiveManifest, type ManifestStoreShape } from "../shapes/index.js";
  * reports nothing, so a signer checks this before it hands an upload over.
  *
  * Any `timeStamp.*` code the signer recorded for the parent means it has its
- * own: c2pa-rs's `skip_existing` looks for one without judging it.
+ * own: c2pa-rs's `skip_existing` looks for one without judging it. A parent
+ * that is an Update Manifest is taken to have stamped the capture beneath it.
  */
 export function isParentUnstamped(upload: ManifestStoreShape): boolean {
   const active = getActiveManifest(upload);

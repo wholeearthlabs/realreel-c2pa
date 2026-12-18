@@ -204,6 +204,8 @@ describe("isTimestampUpdateManifest", () => {
     ["an ingredient that isn't its parent", { ingredients: [{ ...parent, relationship: "componentOf" }] }],
     ["an edit", { assertions: [actions("c2pa.opened", "c2pa.resized.proportional"), stamp] }],
     ["an upload's attestation", { assertions: [actions("c2pa.opened"), stamp, { label: APP_ATTEST_LABEL }] }],
+    ["an upload's details", { assertions: [actions("c2pa.opened"), stamp, { label: "org.realreel.upload" }] }],
+    ["only a malformed assertion", { assertions: [null as never] }],
     ["the web-signer's certificate", { signature_info: web }],
     ["a camera's certificate", { signature_info: pixel }],
     ["no signer", { signature_info: undefined }],

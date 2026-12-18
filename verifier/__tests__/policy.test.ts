@@ -974,9 +974,14 @@ describe("Policy — content hash (per-profile dedup key)", () => {
 });
 
 describe("Policy — claim version", () => {
-  it.each([1, undefined])("rejects a manifest with claim version %s", async (claim_version) => {
-    const store = makeRealReelStore({}) as { manifests: Record<string, { claim_version?: number }> };
-    store.manifests["urn:test:stage1"]!.claim_version = claim_version;
+  it.each([
+    ["stage1", 1],
+    ["stage1", undefined],
+    ["update", 1],
+    ["stage2", 1],
+  ])("rejects a file whose %s manifest has claim version %s", async (name, claim_version) => {
+    const store = makeDrainedStore() as { manifests: Record<string, { claim_version?: number }> };
+    store.manifests[`urn:test:${name}`]!.claim_version = claim_version;
     await expect(verifyRealReel(store, "realreel", resolveSource)).rejects.toMatchObject({
       code: VerifyErrorCode.UNTRUSTED_ISSUER,
       detail: expect.stringContaining("claim version"),

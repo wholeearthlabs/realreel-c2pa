@@ -16,3 +16,13 @@ it("reports an expired certificate as the capture's", async () => {
     enforceOriginal({ store, asset, trustConfig, networkRevocation: false }),
   ).rejects.toMatchObject({ code: "CERT_EXPIRED", detail: "capture: certificate expired" });
 });
+
+it("requires version 2 claims", async () => {
+  const asset = { path: path("fixtures/pixel-og.jpg"), mimeType: "image/jpeg" };
+  const trustConfig = await loadTrustConfig(path("../trust-sources.yaml"));
+  const store = (await readOriginalStore(asset, trustConfig))!;
+  const check = () => enforceOriginal({ store, asset, trustConfig, networkRevocation: false });
+  await check();
+  store.manifests![store.active_manifest!]!.claim_version = 1;
+  await expect(check()).rejects.toMatchObject({ detail: "claim version 1 is not supported" });
+});
