@@ -70,7 +70,8 @@ Stage-2 attestation (`PLAY_INTEGRITY_PACKAGE_NAME`,
 `PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER`, `ATTESTATION_REQUIRED`) and
 `NETWORK_REVOCATION` stay unset locally: the verifier runs lenient (structural
 envelope check + nonce burn, JWS decode skipped) and makes no OCSP request.
-Production sets all four — see [DEPLOY.md](DEPLOY.md).
+Production sets all four — see [DEPLOY.md](DEPLOY.md). Set
+`NETWORK_REVOCATION=true` to test revocation of Pixel and ProofMode captures.
 
 ## Tests
 
