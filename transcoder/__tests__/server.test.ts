@@ -279,9 +279,9 @@ it("refuses a photo that isn't a JPEG", async () => {
 });
 
 /** An HLG video as a phone posts it, its location and date in `udta`. */
-function postedVideo(name: string): Buffer {
+function postedVideo(name: string, size = "640x360"): Buffer {
   ffmpeg(
-    ...["-f", "lavfi", "-i", `color=black:s=640x360:r=30,format=yuv420p10le,${hlg}`],
+    ...["-f", "lavfi", "-i", `color=black:s=${size}:r=30,format=yuv420p10le,${hlg}`],
     ...["-f", "lavfi", "-i", "sine", "-t", "1", "-c:a", "aac"],
     ...["-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error", "-tag:v", "hvc1"],
     ...["-metadata", "location=+40.6892-074.0445/", "-metadata", "date=2026-12-17"],
@@ -352,10 +352,14 @@ it("draws the watermark on an HDR video and keeps its sound and metadata", async
 });
 
 it("stops FFmpeg when the caller leaves", async () => {
-  postedVideo("second.mov");
+  postedVideo("second.mov", "1920x1080");
   ffmpeg("-stream_loop", "59", "-i", file("second.mov"), "-c", "copy", file("long.mov"));
   const video = readFileSync(file("long.mov"));
-  const encoding = () => execFileSync("ps", ["-A", "-o", "args="]).toString().includes("drawn.mp4");
+  const encoding = () =>
+    execFileSync("ps", ["-A", "-o", "ppid=,args="])
+      .toString()
+      .split("\n")
+      .some((line) => line.trim().startsWith(`${process.pid} `) && line.includes("drawn.mp4"));
   const session = connect(url);
   const stream = session.request({
     ...{ ":method": "POST", ":path": "/watermark-video", "x-request": encodeHeader(videoRequest) },

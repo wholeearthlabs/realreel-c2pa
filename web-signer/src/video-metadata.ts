@@ -8,6 +8,7 @@
 
 import { open } from "node:fs/promises";
 import { extractContainerCoordinates, type GpsCoordinates } from "@realreel/c2pa-trust-core/upload";
+import { boxes, child, trackKind } from "@realreel/transcoder/mp4-boxes";
 import { SignerError } from "./errors.js";
 
 export const COMMENT_KEY = "com.realreel.comment";
@@ -37,30 +38,6 @@ export interface VideoMetadata {
 // ten minutes of video.
 const MAX_MOOV_BYTES = 64 * 1024 * 1024;
 const MAX_TOP_LEVEL_BOXES = 1000;
-
-interface Box {
-  type: string;
-  body: Buffer;
-}
-
-function boxes(parent: Buffer): Box[] {
-  const found: Box[] = [];
-  for (let at = 0; at + 8 <= parent.length; ) {
-    let size = parent.readUInt32BE(at);
-    let header = 8;
-    if (size === 1 && at + 16 <= parent.length) {
-      size = Number(parent.readBigUInt64BE(at + 8));
-      header = 16;
-    } else if (size === 0) size = parent.length - at;
-    if (size < header || at + size > parent.length) break;
-    const type = parent.toString("latin1", at + 4, at + 8);
-    found.push({ type, body: parent.subarray(at + header, at + size) });
-    at += size;
-  }
-  return found;
-}
-
-const child = (parent: Buffer, type: string) => boxes(parent).find((b) => b.type === type)?.body;
 
 /** The moov box of a file, or of a file already in memory. */
 async function readMoov(video: string | Buffer): Promise<Buffer | undefined> {
@@ -154,9 +131,7 @@ export async function readVideoMetadata(video: string | Buffer): Promise<VideoMe
   const moov = await readMoov(video);
   try {
     const tracks = boxes(moov!).filter((b) => b.type === "trak");
-    const picture = tracks.find(
-      ({ body }) => child(child(body, "mdia")!, "hdlr")?.toString("latin1", 8, 12) === "vide",
-    )!;
+    const picture = tracks.find(({ body }) => trackKind(body) === "vide")!;
     const { created, duration } = movieHeader(child(moov!, "mvhd")!);
     const { width, height } = displaySize(child(picture.body, "tkhd")!);
     if (!(duration > 0 && width > 0 && height > 0)) throw new Error("no duration or picture size");

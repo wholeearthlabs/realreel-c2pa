@@ -9,6 +9,10 @@
       "types": "./dist/protocol.d.ts",
       "default": "./dist/protocol.js"
     },
+    "./mp4-boxes": {
+      "types": "./dist/mp4-boxes.d.ts",
+      "default": "./dist/mp4-boxes.js"
+    },
     "./server": {
       "types": "./dist/server.d.ts",
       "default": "./dist/server.js"
