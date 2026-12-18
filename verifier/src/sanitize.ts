@@ -11,9 +11,9 @@
 //      bytes to a few KB. Already embedded in the asset file in Storage.
 //   3. Re-verification-only assertions (see isReVerificationOnly): the
 //      c2pa.hash.* hard-bindings (which bind the claim to the asset bytes),
-//      the RFC 3161 timestamp token (its stamp time survives as
-//      signature_info.time), and the per-upload attestation envelopes
-//      (consumed at verify). None carries provenance a viewer would show.
+//      RFC 3161 timestamp tokens for another manifest, and the per-upload
+//      attestation envelopes (consumed at verify). Dropping a token also drops
+//      the only record of when it stamped that manifest.
 //
 // Keeps the human-readable provenance a manifest viewer renders:
 //   - claim_generator, title, format
@@ -285,11 +285,10 @@ function isReVerificationOnly(label: string): boolean {
   // c2pa.hash.* hard-bindings (data, data.part, boxes, bmff, multi-asset, …)
   // bind the claim to the asset bytes; only a re-verifier needs them.
   if (label.startsWith("c2pa.hash.")) return true;
-  // RFC 3161 timestamp token (the ~8 KB offline-drain blob). The stamp time a
-  // viewer shows survives as signature_info.time, and the TSA provider NAME is
-  // lifted out separately into signature_info.timestamp_authority (a few tens
-  // of bytes, from c2pa-rs's validation_results — see extractTsaByLabel). So
-  // the ~8 KB token itself carries nothing a viewer needs and is dropped.
+  // RFC 3161 tokens for another manifest, about 8 KB each: an Update Manifest's
+  // or an upload's, for the capture. A signature's own timestamp is kept as
+  // signature_info.time and timestamp_authority (see extractTsaByLabel), but a
+  // capture stamped only here is saved with neither.
   if (label === TIMESTAMP_ASSERTION_LABEL) return true;
   // Per-upload attestation envelopes; their nonce is burned at verify.
   if (label === PLAY_INTEGRITY_LABEL) return true;
