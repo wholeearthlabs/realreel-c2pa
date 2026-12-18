@@ -156,6 +156,19 @@ describe("evaluateCaptureForUpload: rejected", () => {
         capture: manifest(REALREEL, CREATED),
       }),
     ],
+    ...[REALREEL, REALREEL_WEB].map((signer): [string, ManifestStoreShape] => [
+      `a photo already uploaded with its capture timestamped, signed as ${signer.common_name}`,
+      store({
+        upload: {
+          ...manifest(signer, OPENED, [parentOf("capture")]),
+          assertions: [
+            { label: "c2pa.actions.v2", data: { actions: [...OPENED, { action: "c2pa.transcoded" }] } },
+            { label: "c2pa.time-stamp", data: { capture: "dG9rZW4=" } },
+          ],
+        },
+        capture: manifest(REALREEL, CREATED),
+      }),
+    ]),
     [
       "a trusted capture declaring an edit",
       store({ capture: manifest(PIXEL, [...CREATED, { action: "c2pa.cropped" }]) }),

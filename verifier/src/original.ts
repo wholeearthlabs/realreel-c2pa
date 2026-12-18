@@ -75,11 +75,10 @@ export async function enforceOriginal(args: {
   if (!active) {
     throw new VerifyError(VerifyErrorCode.MANIFEST_MALFORMED, "no active manifest");
   }
-  const resolveSource = makeTrustSourceResolver(trustConfig);
-  const capture = resolveCaptureThroughUpdateManifests(store, active, resolveSource);
+  const capture = resolveCaptureThroughUpdateManifests(store, active);
   enforceFreshCaptureStage1(capture);
   enforceActionsAllowlist(capture, CAPTURE_ALLOWED_ACTIONS, "Stage 1");
-  const source = enforceParentTrustSource(capture, resolveSource);
+  const source = enforceParentTrustSource(capture, makeTrustSourceResolver(trustConfig));
 
   // A mismatch is already a validation_status reject; this requires the match.
   // c2pa-rs files it under the active manifest even when that is a timestamp
