@@ -194,10 +194,11 @@ export class CopyCache {
     return entry;
   }
 
-  /** From the oldest, the Map's first. */
+  /** Finished copies, from the oldest, the Map's first. */
   private forgetOld(): void {
     for (const [key, entry] of this.copies) {
       if (this.now() - entry.madeAt < KEEP_MS && this.bytes <= KEEP_BYTES) return;
+      if (entry.bytes === 0) continue;
       this.copies.delete(key);
       this.bytes -= entry.bytes;
     }
