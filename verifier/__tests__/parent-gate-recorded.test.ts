@@ -156,7 +156,7 @@ describe.skipIf(!fixturesExist)("parent gate — recorded ingredient results (re
   });
 
   // Each drained fixture is caught twice over: by the recorded-results gate
-  // alone, and by the Update Manifest signer check in the full profile.
+  // alone, and in the full profile, which doesn't step past its Update Manifest.
   it.each([
     ["drained", drained],
     ["drained-misfiled", drainedMisfiled],
@@ -167,8 +167,8 @@ describe.skipIf(!fixturesExist)("parent gate — recorded ingredient results (re
       expect.objectContaining({ code: VerifyErrorCode.UNTRUSTED_ISSUER }),
     );
     await expect(verifyRealReel(store, "realreel", resolveSource)).rejects.toMatchObject({
-      code: VerifyErrorCode.UNTRUSTED_ISSUER,
-      detail: expect.stringContaining("Update Manifest"),
+      code: VerifyErrorCode.SIGNATURE_INVALID,
+      detail: expect.stringContaining("fresh capture"),
     });
   });
 });

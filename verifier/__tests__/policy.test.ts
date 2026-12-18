@@ -820,10 +820,8 @@ describe("Policy — attestationRequired strict mode", () => {
 // The Update Manifest carries a c2pa.time-stamp assertion over Stage-1's
 // signature. verifyRealReel must walk PAST it to run the Stage-1 gates on the
 // real capture (not on the Update Manifest, which would fail the fresh-capture
-// rule). These synthetic stores drive that walk directly; the c2pa-rs-level
-// timestamp-trust validation is covered on-device against a real drained
-// fixture (see "Trusted timestamps and offline verifiability" in
-// TRUST_ARCHITECTURE.md).
+// rule). These synthetic stores drive that walk directly; what c2pa-rs does
+// with the timestamp is in capture-timestamp.test.ts.
 
 const UPDATE_SERIAL = "3333333333";
 
@@ -1057,7 +1055,7 @@ describe("Policy — TSA Update Manifest walk-through", () => {
     const store = makeDrainedStore({ updateActions: ["c2pa.opened", "c2pa.resized.proportional"] });
     await expect(verifyRealReel(store, "realreel", resolveSource)).rejects.toMatchObject({
       code: VerifyErrorCode.SIGNATURE_INVALID,
-      detail: expect.stringContaining("Update Manifest"),
+      detail: expect.stringContaining("fresh capture"),
     });
   });
 
@@ -1075,7 +1073,10 @@ describe("Policy — TSA Update Manifest walk-through", () => {
   ])("rejects an Update Manifest signed by %s", async (_, updateSigner) => {
     await expect(
       verifyRealReel(makeDrainedStore({ updateSigner }), "realreel", resolveSource),
-    ).rejects.toMatchObject({ code: VerifyErrorCode.UNTRUSTED_ISSUER });
+    ).rejects.toMatchObject({
+      code: VerifyErrorCode.SIGNATURE_INVALID,
+      detail: expect.stringContaining("fresh capture"),
+    });
   });
 
   it("rejects a chain of interposed Update Manifests deeper than the cap", async () => {

@@ -11,7 +11,6 @@ import {
   requireFreshCapture,
   resolveParentOfIngredient,
   isTimestampUpdateManifest,
-  TIMESTAMP_ASSERTION_LABEL,
 } from "../structure.js";
 import type {
   ManifestShape,
@@ -180,42 +179,36 @@ describe("attestation envelope labels", () => {
 });
 
 describe("isTimestampUpdateManifest", () => {
-  it("the constant matches the C2PA assertion label", () => {
-    expect(TIMESTAMP_ASSERTION_LABEL).toBe("c2pa.time-stamp");
+  const actions = (...names: string[]) => ({
+    label: "c2pa.actions.v2",
+    data: { actions: names.map((action) => ({ action })) },
+  });
+  const stamp = { label: "c2pa.time-stamp", data: { "urn:capture": "token" } };
+  const parent = { active_manifest: "urn:capture", relationship: "parentOf" };
+  const update: ManifestShape = {
+    signature_info: { issuer: "Whole Earth Labs LLC", common_name: "RealReel Android" },
+    assertions: [actions("c2pa.opened"), stamp],
+    ingredients: [parent],
+  };
+  const web = { issuer: "Whole Earth Labs LLC", common_name: "RealReel Web" };
+  const pixel = { issuer: "Google LLC", common_name: "Pixel Camera" };
+
+  it("matches what the app adds to an offline capture", () => {
+    expect(isTimestampUpdateManifest(update)).toBe(true);
   });
 
-  it("returns true for a manifest with both a timestamp assertion and an ingredient", () => {
-    expect(
-      isTimestampUpdateManifest({
-        assertions: [{ label: TIMESTAMP_ASSERTION_LABEL, data: { "urn:x": "tok" } }],
-        ingredients: [{ active_manifest: "urn:x", relationship: "parentOf" }],
-      }),
-    ).toBe(true);
-  });
-
-  it("returns false for a fresh capture even if it (hypothetically) carries a timestamp assertion", () => {
-    // The ingredient requirement is the guard: a capture has no upstream
-    // ingredient, so it can never be mistaken for an interposed Update Manifest.
-    expect(
-      isTimestampUpdateManifest({
-        assertions: [{ label: TIMESTAMP_ASSERTION_LABEL, data: {} }],
-        ingredients: [],
-      }),
-    ).toBe(false);
-  });
-
-  it("returns false for a Stage-2-shaped manifest that has an ingredient but no timestamp assertion", () => {
-    // A normal Stage-2 (or a never-offline parent walk) must NOT be treated
-    // as an interposed Update Manifest.
-    expect(
-      isTimestampUpdateManifest({
-        assertions: [{ label: "c2pa.actions.v2", data: { actions: [] } }],
-        ingredients: [{ active_manifest: "urn:p", relationship: "parentOf" }],
-      }),
-    ).toBe(false);
-  });
-
-  it("returns false for an empty manifest", () => {
-    expect(isTimestampUpdateManifest({})).toBe(false);
+  it.each<[string, Partial<ManifestShape>]>([
+    ["no timestamp", { assertions: [actions("c2pa.opened")] }],
+    ["no ingredient, as a capture has", { ingredients: [] }],
+    ["a second ingredient", { ingredients: [parent, parent] }],
+    ["an ingredient that isn't its parent", { ingredients: [{ ...parent, relationship: "componentOf" }] }],
+    ["an edit", { assertions: [actions("c2pa.opened", "c2pa.resized.proportional"), stamp] }],
+    ["an upload's attestation", { assertions: [actions("c2pa.opened"), stamp, { label: APP_ATTEST_LABEL }] }],
+    ["the web-signer's certificate", { signature_info: web }],
+    ["a camera's certificate", { signature_info: pixel }],
+    ["no signer", { signature_info: undefined }],
+    ["nothing at all", { assertions: undefined, ingredients: undefined }],
+  ])("does not match one with %s", (_, changes) => {
+    expect(isTimestampUpdateManifest({ ...update, ...changes })).toBe(false);
   });
 });

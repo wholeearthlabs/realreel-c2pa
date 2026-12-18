@@ -176,14 +176,9 @@ export async function verifyRealReel(
   const { parent: immediateParent } = enforceStage2Parent(store, active);
 
   // Walk PAST any interposed timestamp Update Manifest(s) to the real capture
-  // (no-op on the common never-offline path). Each Update Manifest is
-  // validated en route; per _shared.ts, the interposition can only add a
-  // timestamp, never an edit.
-  const capture = resolveCaptureThroughUpdateManifests(
-    store,
-    immediateParent,
-    resolveTrustSource,
-  );
+  // (no-op on the common never-offline path). Only a manifest that adds nothing
+  // but a timestamp is walked past (see _shared.ts).
+  const capture = resolveCaptureThroughUpdateManifests(store, immediateParent);
 
   // Stage 1 structural rules — issuer-agnostic. A wrap-mode third-party
   // capture (Pixel etc.) must still be a fresh capture with only c2pa.created;

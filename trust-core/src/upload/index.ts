@@ -1,5 +1,7 @@
 export { evaluateCaptureForUpload, type CaptureGateReason, type CaptureGateResult } from "./capture-gate.js";
 
+export { isParentUnstamped } from "./capture-timestamp.js";
+
 export {
   applyLocationOption,
   extractAssertionCoordinates,
