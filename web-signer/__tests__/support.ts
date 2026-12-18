@@ -69,8 +69,45 @@ async function fileKey(prefix: string): Promise<SigningKey> {
 }
 const deviceKey = await fileKey("device-");
 
+/** Another certificate for that device, which expires in a few seconds. */
+export async function expiringDeviceKey(seconds: number): Promise<{ key: SigningKey; expiresAt: number }> {
+  const file = (name: string) => join(certs, name);
+  const expiresAt = (Math.floor(Date.now() / 1000) + seconds) * 1000;
+  const utc = (ms: number) => `${new Date(ms).toISOString().replace(/\D/g, "").slice(0, 14)}Z`;
+  const openssl = (...args: string[]) => execFileSync("openssl", args, { stdio: "pipe" });
+  writeFileSync(file("ca-index"), "");
+  writeFileSync(
+    file("ca.cnf"),
+    `[ca]
+default_ca = config
+[config]
+database = ${file("ca-index")}
+new_certs_dir = ${certs}
+rand_serial = yes
+default_md = sha256
+policy = policy
+[policy]
+countryName = supplied
+organizationName = supplied
+commonName = supplied
+`,
+  );
+  copyFileSync(file("device-key.pem"), file("expiring-key.pem"));
+  openssl(
+    ...["req", "-new", "-config", file("ext.cnf"), "-key", file("expiring-key.pem")],
+    ...["-subj", "/C=US/O=Whole Earth Labs LLC/CN=RealReel Android", "-out", file("expiring.csr")],
+  );
+  openssl(
+    ...["ca", "-batch", "-notext", "-config", file("ca.cnf"), "-in", file("expiring.csr")],
+    ...["-cert", file("ica.pem"), "-keyfile", file("ica-key.pem"), "-extfile", file("ext.cnf"), "-extensions", "leaf"],
+    ...["-startdate", utc(Date.now() - 60_000), "-enddate", utc(expiresAt), "-out", file("expiring.pem")],
+  );
+  writeFileSync(file("expiring-chain.pem"), readFileSync(file("expiring.pem"), "utf8") + readFileSync(file("ica.pem"), "utf8"));
+  return { key: await fileKey("expiring-"), expiresAt };
+}
+
 /** What the service runs with, its own test root trusted beside the real ones. */
-export async function testDeps(timestampAuthorities: SignerDeps["timestampAuthorities"]): Promise<SignerDeps> {
+export async function testDeps(timestampAuthorities: string[]): Promise<SignerDeps> {
   const trustConfig = await loadTrustConfig(here("../../verifier/trust-sources.yaml"));
   const root = readFileSync(join(certs, "root.pem"), "utf8");
   return {
@@ -287,7 +324,8 @@ export async function makeCapture({
   gps = true,
   extraAssertions = [],
   key,
-}: { gps?: boolean; extraAssertions?: object[]; key?: SigningKey } = {}): Promise<Buffer> {
+  tsaUrl,
+}: { gps?: boolean; extraAssertions?: object[]; key?: SigningKey; tsaUrl?: string } = {}): Promise<Buffer> {
   const { GPSHelper, GPSIFD, ImageIFD, ExifIFD } = piexif;
   const exif = piexif.dump({
     "0th": { [ImageIFD.Make]: "Google", [ImageIFD.Model]: "Pixel 10", [ImageIFD.Orientation]: 1 },
@@ -323,7 +361,7 @@ export async function makeCapture({
     { create: "http://cv.iptc.org/newscodes/digitalsourcetype/digitalCapture" },
     Buffer.from(jpeg, "latin1"),
     { thumbnail: { enabled: true } },
-    { key },
+    { key, tsaUrl },
   );
 }
 

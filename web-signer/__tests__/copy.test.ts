@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import sharp from "sharp";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { readOriginalStore } from "@realreel/verifier/original";
 import type { CopyRequest } from "../src/copy.js";
 import { buildServer } from "../src/server.js";
 import { signPhoto, type SignerDeps, type SignPhotoRequest } from "../src/signer.js";
@@ -14,6 +15,7 @@ import { checkOutline, signVideo } from "../src/video.js";
 import { readVideoMetadata } from "../src/video-metadata.js";
 import {
   CHALLENGE,
+  expiringDeviceKey,
   fixture,
   makeCapture,
   makeVideoCapture,
@@ -141,6 +143,21 @@ it("signs a copy of a post as an edit of it, which can't be posted", async () =>
 it("records the timestamp DigiCert gave an app's post as trusted", async () => {
   const answer = await ask(copyRequest(APP_POST));
   expect(await recordedTrust(answer.rawPayload)).toEqual(["signingCredential.trusted", "timeStamp.trusted"]);
+});
+
+it("keeps a post and its copies trusted once the camera's certificate has expired", async () => {
+  const { key, expiresAt } = await expiringDeviceKey(8);
+  const capture = await makeCapture({ key });
+  const { jpeg } = await signPhoto(upload(capture, "1800000000004.jpg"), deps);
+  const path = "/storage/v1/object/public/media/user-1/1800000000004.jpg";
+  files.set(path, jpeg);
+  await new Promise((done) => setTimeout(done, expiresAt + 1000 - Date.now()));
+  const read = async (buffer: Buffer) =>
+    (await readOriginalStore({ buffer, mimeType: "image/jpeg" }, deps.trustConfig))!;
+  expect((await read(capture)).validation_status!.map((s) => s.code)).toContain("signingCredential.expired");
+  await verifyUpload(jpeg, "none", deps);
+  const copy = (await ask(copyRequest(path))).rawPayload;
+  expect((await read(copy)).validation_state).toBe("Trusted");
 });
 
 /** The lines before a streamed copy, and the copy. */

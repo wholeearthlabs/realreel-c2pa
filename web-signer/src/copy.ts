@@ -263,6 +263,7 @@ export async function makeCopy(
       {
         manifest: buildCopyManifest(contentType, title, deps.version, removed),
         original: { asset: { buffer: post, mimeType: contentType }, title: postAt.path.split("/")[1]! },
+        timestampOriginal: false,
         output: { buffer: drawn, mimeType: contentType },
         cover: thumbnail,
         // For a photo. The default 1024 would add about 180 KB.

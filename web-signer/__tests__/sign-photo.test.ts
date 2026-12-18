@@ -3,6 +3,7 @@ import type { ManifestShape } from "@realreel/c2pa-trust-core";
 import { pemBundle } from "@realreel/verifier/original";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { signManifest } from "../src/sign-manifest.js";
 import { checkPhoto, signPhoto, type SignerDeps, type SignPhotoRequest } from "../src/signer.js";
 import {
   CHALLENGE,
@@ -201,6 +202,34 @@ describe("timestamps", () => {
   it("are recorded as trusted whenever the verifier trusts them", async () => {
     const { jpeg } = await signPhoto(request(await drain(capture, tsa.url)), deps);
     expect(await recordedTrust(jpeg)).toEqual(["signingCredential.trusted", "timeStamp.trusted"]);
+  });
+
+  it("cover the capture too when it has none of its own", async () => {
+    const stamped = async (original: Buffer) => {
+      const { jpeg } = await signPhoto(request(original), deps);
+      const { upload } = await readUpload(jpeg);
+      const stamps = Object.keys(assertion(upload, "c2pa.time-stamp") ?? {});
+      return stamps.map((label) => label === upload.ingredients![0]!.active_manifest);
+    };
+    expect(await stamped(capture)).toEqual([true]);
+    expect(await stamped(await makeCapture({ tsaUrl: tsa.url }))).toEqual([]);
+    expect(await stamped(await drain(capture, tsa.url))).toEqual([]);
+    expect(await stamped(pixelOriginal())).toEqual([]);
+  });
+
+  it("are required of the capture", async () => {
+    const plain = { buffer: await sharp(capture).jpeg().toBuffer(), mimeType: "image/jpeg" as const };
+    const upload = {
+      manifest: { claim_generator_info: [{ name: "RealReel", version: "0.0.0" }] },
+      original: { asset: plain, title: "original.jpg" },
+      output: plain,
+      trustConfig: deps.trustConfig,
+      key: deps.key,
+    };
+    await signManifest({ ...upload, timestampOriginal: false }, [tsa.url]);
+    await expect(signManifest({ ...upload, timestampOriginal: true }, [tsa.url])).rejects.toThrow(
+      /left without a timestamp/,
+    );
   });
 
   it("falls back to the next authority, and never signs without one", async () => {

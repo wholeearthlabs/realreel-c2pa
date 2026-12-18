@@ -1,6 +1,7 @@
-import { Builder, CallbackSigner, Context, type DestinationBufferAsset } from "@contentauth/c2pa-node";
+import { Builder, CallbackSigner, Context, Reader, type DestinationBufferAsset } from "@contentauth/c2pa-node";
 import type { Manifest } from "@contentauth/c2pa-types";
-import { WEB_UPLOAD_LABEL } from "@realreel/c2pa-trust-core";
+import { WEB_UPLOAD_LABEL, type ManifestStoreShape } from "@realreel/c2pa-trust-core";
+import { isParentUnstamped } from "@realreel/c2pa-trust-core/upload";
 import {
   trustSettings,
   type EngineSettings,
@@ -24,6 +25,9 @@ export interface SignRequest {
   manifest: Manifest;
   /** The full-resolution original, whose validation is recorded in the claim. */
   original: { asset: MediaAsset; title: string };
+  /** Also timestamp the original's signature, unless it has a timestamp. Its
+   * certificate is then judged as of now, so the upload outlives it. */
+  timestampOriginal: boolean;
   output: { buffer: Buffer; mimeType: string };
   /** The JPEG the manifest of a video names as its thumbnail. */
   cover?: Buffer;
@@ -35,7 +39,7 @@ export interface SignRequest {
 
 export async function signManifest(
   request: SignRequest,
-  authorities: readonly (string | undefined)[] = TIMESTAMP_AUTHORITIES,
+  authorities: readonly string[] = TIMESTAMP_AUTHORITIES,
 ): Promise<Buffer> {
   const chainPem = await request.key.chain();
   const errors: Record<string, string> = {};
@@ -55,7 +59,7 @@ export async function signManifest(
       if (e instanceof KeyFailure) throw e.cause;
       // Any other failure moves on: the engine doesn't say which ones are the
       // authority's, and another kind fails the same way again.
-      errors[authority ?? "none"] = e instanceof Error ? e.message : String(e);
+      errors[authority] = e instanceof Error ? e.message : String(e);
     }
   }
   throw new Error(`signing failed at every timestamp authority: ${JSON.stringify(errors)}`);
@@ -65,13 +69,14 @@ export async function signManifest(
 class KeyFailure extends Error {}
 
 async function signOnce(
-  { manifest, original, output, cover, thumbnailLongEdge, trustConfig, key }: SignRequest,
+  request: SignRequest,
   chainPem: Buffer,
-  timestampAuthority: string | undefined,
+  timestampAuthority: string,
 ): Promise<Buffer> {
+  const { manifest, original, timestampOriginal, output, cover, key } = request;
   const builder = await Builder.withJsonAsync(
     manifest,
-    new Context(signingSettings(trustConfig, timestampAuthority, thumbnailLongEdge)),
+    new Context(signingSettings(request, timestampAuthority)),
   );
   // Adds c2pa.opened for the parent.
   builder.setIntent("edit");
@@ -99,22 +104,31 @@ async function signOnce(
   await builder.signAsync(signer, output, destination).catch((e: unknown) => {
     throw keyError ? new KeyFailure("signing key failed", { cause: keyError }) : e;
   });
-  if (!destination.buffer) throw new Error("the engine returned no signed asset");
-  return destination.buffer;
+  const signed = destination.buffer;
+  if (!signed) throw new Error("the engine returned no signed asset");
+  if (timestampOriginal && isParentUnstamped(await readUnverified({ ...output, buffer: signed }))) {
+    throw new Error("the original was left without a timestamp");
+  }
+  return signed;
 }
 
-// Same values as the native modules' SIGN_SETTINGS_JSON.
+async function readUnverified(asset: MediaAsset): Promise<ManifestStoreShape> {
+  const reader = await Reader.fromAsset(asset, new Context({ verify: { verifyAfterReading: false } }));
+  return reader!.json() as unknown as ManifestStoreShape;
+}
+
+// Same values as the native modules' SIGN_SETTINGS_JSON, which doesn't
+// timestamp the original yet.
 function signingSettings(
-  trustConfig: TrustConfig,
-  timestampAuthority: string | undefined,
-  thumbnailLongEdge: number | undefined,
+  { trustConfig, timestampOriginal, thumbnailLongEdge }: SignRequest,
+  timestampAuthority: string,
 ): EngineSettings {
   return {
     // The verifier's own roots. It refuses an upload that records as untrusted
     // a capture it trusts, when an Update Manifest sits between the two.
     ...trustSettings(trustConfig),
     // The host alone: c2pa-rs matches no request against an entry with a path.
-    core: { allowedNetworkHosts: timestampAuthority ? [new URL(timestampAuthority).origin] : [] },
+    core: { allowedNetworkHosts: [new URL(timestampAuthority).origin] },
     verify: {
       verifyTrust: true,
       verifyTimestampTrust: true,
@@ -125,7 +139,10 @@ function signingSettings(
     // c2pa-node's type leaves most of these out, but it passes them on.
     builder: {
       generateC2paArchive: true,
-      autoTimestampAssertion: { enabled: false },
+      // skipExisting: given both, c2pa-rs uses the assertion's timestamp and
+      // ignores the signature's own, the reverse of C2PA 2.5 §14.8.1.2. It skips
+      // an original whose timestamp is from an authority we don't trust, too.
+      autoTimestampAssertion: { enabled: timestampOriginal, skipExisting: true, fetchScope: "parent" },
       thumbnail: { enabled: true, ...(thumbnailLongEdge ? { longEdge: thumbnailLongEdge } : {}) },
       createdAssertionLabels: [
         "c2pa.actions",

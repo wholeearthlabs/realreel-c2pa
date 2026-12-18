@@ -163,6 +163,7 @@ export async function signGatedVideo(
         challenge,
       }),
       original: { asset: { path: original.path, mimeType: original.mimeType }, title: original.title },
+      timestampOriginal: true,
       output: { buffer: clip.video, mimeType: "video/mp4" },
       cover: clip.cover,
       trustConfig: deps.trustConfig,
