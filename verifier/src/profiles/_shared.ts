@@ -166,6 +166,18 @@ export function enforceFreshCaptureStage1(manifest: ManifestShape): void {
   }
 }
 
+/** C2PA 2.x claims are version 2, which every accepted camera and signer
+ * writes. Fails closed on a manifest that gives no version. */
+export function enforceClaimVersion(store: ManifestStoreShape): void {
+  for (const { claim_version } of Object.values(store.manifests ?? {})) {
+    if (typeof claim_version === "number" && claim_version >= 2) continue;
+    throw new VerifyError(
+      VerifyErrorCode.UNTRUSTED_ISSUER,
+      `claim version ${claim_version ?? "(missing)"} is not supported`,
+    );
+  }
+}
+
 /**
  * Resolve the Stage-1 CAPTURE's trust source and require a capture-capable
  * role. This makes `wrap_parent_only` an enforced profile: without it, any

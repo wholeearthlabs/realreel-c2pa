@@ -110,6 +110,7 @@ export interface IngredientShape {
 /** A single manifest within store.manifests[label]. */
 export interface ManifestShape {
   label?: string;
+  claim_version?: number;
   claim_generator?: string;
   title?: string;
   format?: string;

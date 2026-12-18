@@ -56,6 +56,7 @@ import {
 import {
   classifyStrictValidationStatus,
   enforceActionsAllowlist,
+  enforceClaimVersion,
   enforceFreshCaptureStage1,
   enforceParentBinding,
   enforceParentRevocationStatus,
@@ -155,6 +156,7 @@ export async function verifyRealReel(
   // reached with an empty validation_status, so persisted realreel rows are
   // always validation_state 'trusted'.
   classifyStrictValidationStatus(store.validation_status ?? [], store.active_manifest);
+  enforceClaimVersion(store);
 
   // active_manifest is a LABEL string in c2pa-node (0.5.5 through 0.8.0); resolve the object.
   const active = getActiveManifest(store);
