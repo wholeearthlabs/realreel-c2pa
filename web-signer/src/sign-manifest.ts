@@ -15,6 +15,10 @@ import type { SigningKey } from "./signing-key.js";
 /** Tried in order, as the app does (both roots are in the verifier's trust pool). */
 export const TIMESTAMP_AUTHORITIES = ["http://timestamp.digicert.com", "http://ts.ssl.com"];
 
+/** For shared copies, which other validators open long after the certificate
+ * lapses: SSL.com's is on the C2PA TSA list. */
+export const COPY_TIMESTAMP_AUTHORITIES = ["https://ts-c2pa.ssl.com/ecc", "http://timestamp.digicert.com"];
+
 // The engine's HTTP client has no timeout, so a stalled authority would
 // otherwise hold the request instead of falling through to the next.
 const SIGN_TIMEOUT_MS = 15_000;
@@ -30,6 +34,8 @@ export interface SignRequest {
   output: { buffer: Buffer; mimeType: string };
   /** The JPEG the manifest of a video names as its thumbnail. */
   cover?: Buffer;
+  /** Long edge of the claim thumbnail the engine makes. Its default is 1024. */
+  thumbnailLongEdge?: number;
   trustAnchorsPem: string;
   key: SigningKey;
 }
@@ -66,13 +72,13 @@ export async function signManifest(
 class KeyFailure extends Error {}
 
 async function signOnce(
-  { manifest, original, output, cover, trustAnchorsPem, key }: SignRequest,
+  { manifest, original, output, cover, thumbnailLongEdge, trustAnchorsPem, key }: SignRequest,
   chainPem: Buffer,
   timestampAuthority: string | undefined,
 ): Promise<Buffer> {
   const builder = await Builder.withJsonAsync(
     manifest,
-    new Context(signingSettings(trustAnchorsPem, timestampAuthority)),
+    new Context(signingSettings(trustAnchorsPem, timestampAuthority, thumbnailLongEdge)),
   );
   // Adds c2pa.opened for the parent.
   builder.setIntent("edit");
@@ -106,7 +112,11 @@ async function signOnce(
 
 // Same values as the native modules' SIGN_SETTINGS_JSON. The type leaves out
 // settings the engine does read.
-function signingSettings(trustAnchors: string, timestampAuthority: string | undefined): Settings {
+function signingSettings(
+  trustAnchors: string,
+  timestampAuthority: string | undefined,
+  thumbnailLongEdge: number | undefined,
+): Settings {
   const settings = {
     trust: { trustAnchors, trustConfig: C2PA_SIGNING_EKU_CONFIG },
     core: { allowedNetworkHosts: timestampAuthority ? [timestampAuthority] : [] },
@@ -119,7 +129,7 @@ function signingSettings(trustAnchors: string, timestampAuthority: string | unde
     },
     builder: {
       autoTimestampAssertion: { enabled: false },
-      thumbnail: { enabled: true },
+      thumbnail: { enabled: true, ...(thumbnailLongEdge ? { longEdge: thumbnailLongEdge } : {}) },
       createdAssertionLabels: [
         "c2pa.actions",
         "c2pa.ingredient",

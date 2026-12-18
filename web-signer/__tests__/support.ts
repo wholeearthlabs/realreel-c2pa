@@ -3,7 +3,7 @@
 
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -37,6 +37,7 @@ export const testConfig: Config = {
   isProduction: false,
   role: "both",
   sharedSecret: "test-secret",
+  watermark: { secret: "test-watermark-secret", tokenKey: "test-token-key" },
   videoQueue: undefined,
   assetStorageHostAllowlist: new Set(),
   maxPhotoBytes: 10 * 1024 * 1024,
@@ -100,6 +101,22 @@ export async function startTranscoder(): Promise<{ close: () => void; url: strin
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const { port } = server.address() as AddressInfo;
   return { close: () => void server.close(), url: `http://127.0.0.1:${port}` };
+}
+
+/** Stand-ins for the watermark's font and images, which aren't in this
+ * repository, for a transcoder in this process. */
+export function useWatermarkAssets(): void {
+  const assets = mkdtempSync(join(tmpdir(), "watermark-assets-"));
+  mkdirSync(join(assets, "fonts"));
+  mkdirSync(join(assets, "images"));
+  copyFileSync(
+    execFileSync("fc-match", ["-f", "%{file}", "sans:bold"]).toString(),
+    join(assets, "fonts/Satoshi-Bold.otf"),
+  );
+  for (const [name, size] of [["logo-on-dark", "1200x286"], ["label-warning", "64x64"]]) {
+    execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", `color=white:s=${size}`, "-frames:v", "1", join(assets, `images/${name}.png`)]);
+  }
+  process.env.WATERMARK_ASSETS_DIR = assets;
 }
 
 /** A timestamp authority under the test root. */

@@ -3,6 +3,7 @@
 
 import { createReadStream } from "node:fs";
 import { connect, type IncomingHttpHeaders } from "node:http2";
+import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
   decodeHeader,
@@ -11,6 +12,8 @@ import {
   type StillsResult,
   type TranscodeRequest,
   type TranscodeResult,
+  type WatermarkRequest,
+  type WatermarkResult,
 } from "@realreel/transcoder/protocol";
 import { SignerError } from "./errors.js";
 import type { SignerDeps } from "./signer.js";
@@ -23,7 +26,8 @@ const MAX_RESPONSE_BYTES = 256 * 1024 * 1024;
 async function call<T>(
   { transcoderUrl: url, idToken }: Transcoder,
   path: string,
-  video: string,
+  /** A file's path, or the body's parts. */
+  body: string | Buffer[],
   signal: AbortSignal,
   request?: object,
 ): Promise<{ result: T; body: Buffer }> {
@@ -46,7 +50,8 @@ async function call<T>(
       session.once("error", reject);
       stream.once("close", () => reject(new Error("the transcoder closed the request")));
     });
-    const [response] = await Promise.all([headers, pipeline(createReadStream(video), stream)]);
+    const source = typeof body === "string" ? createReadStream(body) : Readable.from(body);
+    const [response] = await Promise.all([headers, pipeline(source, stream)]);
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of stream as AsyncIterable<Buffer>) {
@@ -103,4 +108,24 @@ export async function makeStills(
   const { sheetBytes, ...stills } = result;
   assertWhole(body, sheetBytes);
   return { sheet: body, stills };
+}
+
+/** The post with the watermark drawn on it. `avatar` is null for the initial. */
+export async function watermarkPhoto(
+  transcoder: Transcoder,
+  post: Buffer,
+  avatar: Buffer | null,
+  request: Omit<WatermarkRequest, "avatarBytes">,
+  signal: AbortSignal,
+): Promise<Buffer> {
+  const avatarBytes = avatar?.length ?? 0;
+  const { result, body } = await call<WatermarkResult>(
+    transcoder,
+    "/watermark-photo",
+    avatar ? [avatar, post] : [post],
+    signal,
+    { ...request, avatarBytes },
+  );
+  assertWhole(body, result.bytes);
+  return body;
 }

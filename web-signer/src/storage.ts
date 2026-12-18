@@ -16,6 +16,9 @@ const PATHS = {
   output: new RegExp(`^/storage/v1/object/upload/sign/media/${object("jpg|mp4")}$`),
   // What a video job tells the browser: its result, and stills to trim by.
   report: new RegExp(`^/storage/v1/object/upload/sign/web-originals/${object("jpg|json")}$`),
+  // A post's photo or video poster, and a profile picture, in the public bucket.
+  post: new RegExp(`^/storage/v1/object/public/media/${object("jpg")}$`),
+  avatar: new RegExp(`^/storage/v1/object/public/media/${object("jpg|jpeg|png|webp")}$`),
 };
 
 export interface StorageObject {
@@ -24,7 +27,7 @@ export interface StorageObject {
   path: string;
 }
 
-/** Parse a signed URL, refusing any that isn't a storage object of this kind. */
+/** Parse a storage URL, refusing any that isn't a storage object of this kind. */
 export function parseStorageUrl(
   raw: string,
   kind: keyof typeof PATHS,

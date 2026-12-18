@@ -21,6 +21,10 @@ export interface Config {
   role: "main" | "video" | "both";
   /** Bearer secret shared with the calling edge function. Unset on "video". */
   sharedSecret: string | undefined;
+  /** For shared copies, which the public watermark service asks for: its own
+   * bearer secret, and the key get-watermark-token seals each request with.
+   * Unset on "video". */
+  watermark: { secret: string; tokenKey: string } | undefined;
   /** Set on "main" alone. */
   videoQueue: VideoQueue | undefined;
   /** Hosts a storage URL may name (`URL.host`, port included). */
@@ -30,7 +34,7 @@ export interface Config {
   maxVideoBytes: number;
   /** Longest clip a video post may have, in seconds. */
   maxClipSeconds: number;
-  /** Base URL of the transcoder (transcoder/). Empty on "main", which makes no clips. */
+  /** Base URL of the transcoder (transcoder/). */
   transcoderUrl: string;
   /** The verifier's trust-sources.yaml. */
   trustSourcesPath: string;
@@ -107,6 +111,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     isProduction,
     role,
     sharedSecret: role === "video" ? undefined : require("WEB_SIGNER_SHARED_SECRET"),
+    watermark:
+      role === "video"
+        ? undefined
+        : { secret: require("WATERMARK_SIGNER_SECRET"), tokenKey: require("WATERMARK_HMAC") },
     videoQueue:
       role === "main"
         ? {
@@ -121,7 +129,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     maxVideoBytes: whole("MAX_VIDEO_MIB", 5 * 1024, 9 * 1024) * MIB,
     // Five minutes is about 200 MB, and a signed clip is held in memory.
     maxClipSeconds: whole("MAX_CLIP_SECONDS", 60, 300),
-    transcoderUrl: role === "main" ? "" : tokenUrl("TRANSCODER_URL", require("TRANSCODER_URL")),
+    transcoderUrl: tokenUrl("TRANSCODER_URL", require("TRANSCODER_URL")),
     trustSourcesPath:
       env.TRUST_SOURCES_PATH ??
       fileURLToPath(new URL("../../verifier/trust-sources.yaml", import.meta.url)),

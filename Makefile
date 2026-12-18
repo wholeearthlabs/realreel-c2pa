@@ -64,6 +64,8 @@ web-signer-dev:
 	test -f web-signer/dev-certs/chain.pem || npm run dev-certs -w web-signer
 	cd web-signer && \
 		WEB_SIGNER_SHARED_SECRET="dev-shared-secret-not-for-prod" \
+		WATERMARK_SIGNER_SECRET="dev-watermark-secret-not-for-prod" \
+		WATERMARK_HMAC="dev-watermark-hmac-not-for-prod" \
 		ASSET_STORAGE_HOST_ALLOWLIST="127.0.0.1:54321,localhost:54321" \
 		SIGNING_CERT_CHAIN_PATH=dev-certs/chain.pem \
 		SIGNING_KEY_PATH=dev-certs/key.pem \
