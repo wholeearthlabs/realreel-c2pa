@@ -167,9 +167,8 @@ RFC 3161 trusted timestamps so a capture stays verifiable after its signing
 certificate has expired — the same long-term-validation idea as PAdES-LTA /
 CAdES-LTA and Pixel's on-device hardware timestamp. Online captures are stamped
 inline; offline captures are queued and stamped on next connectivity, or by the
-upload when they are posted from the website before that. The verifier validates
-each signing certificate **as of** its trusted timestamp, rather than only at
-upload time.
+upload when they are posted before that. The verifier validates each signing
+certificate **as of** its trusted timestamp, rather than only at upload time.
 
 ## Verify a RealReel photo yourself
 

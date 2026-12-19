@@ -155,8 +155,10 @@ rejects an unreadable anchor (`settingsWithTrustAnchors` on Android,
 
 Then test on an iPhone and an Android phone:
 
-- A photo and a video: capture, upload, and an offline capture stamped by the
-  drain. Each upload passes the verifier.
+- A photo and a video: capture, upload, an offline capture stamped by the
+  drain, and one uploaded before the drain. Each upload passes the verifier.
+- An upload has a `c2pa.time-stamp` keyed to its capture only when the capture
+  had no timestamp.
 - The upload's recorded ingredient shows `signingCredential.trusted` and
   `timeStamp.trusted`. `untrusted` means the anchors didn't load.
 - Photos have a claim thumbnail, the drain's manifest has a `c2pa.time-stamp`
