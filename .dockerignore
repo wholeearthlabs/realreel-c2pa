@@ -1,6 +1,5 @@
-# Lean root build context for the images built from this repo root
-# (verifier/Dockerfile, ocsp-leaf/Dockerfile): everything here is
-# reinstalled/recompiled in the image, or unused by the build.
+# Lean root build context for the images built from this repo root: everything
+# here is reinstalled/recompiled in the image, or unused by the build.
 **/node_modules
 **/dist
 **/build
@@ -23,3 +22,4 @@ docs
 native
 
 **/.env*
+web-signer/dev-certs
