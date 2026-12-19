@@ -195,17 +195,15 @@ tsa_roots:
       the web-signer's backup when SSL.com's C2PA service is down.
 
       Not on the C2PA TSA Trust List, so validators that use only that
-      list read these timestamps as untrusted. The web-signer records
-      them as trusted when it signs over a capture or post that carries
-      one; the app doesn't (see client_bundle below).
+      list read these timestamps as untrusted. The app and the web-signer
+      record them as trusted when they sign over a capture that carries
+      one. They have to: without a timestamp it trusts, a signer judges the
+      capture's certificate by today's date, and the verifier refuses an
+      offline capture recorded as untrusted.
 
       Maintenance: rotate when DigiCert publishes a new root (valid
       through 2038).
     root_cert: trust-sources/c2pa-tsa-fallback/digicert-trusted-root-g4.pem
-    # Kept out of the generated CLIENT bundle, which feeds the app's
-    # RECORDED ingredient validation: the app records these stamps as
-    # untrusted, and the verifier still accepts them via this entry.
-    client_bundle: false
 
   - id: c2pa-tsa-fallback
     name: SSL.com Root Certification Authority RSA
@@ -221,6 +219,3 @@ tsa_roots:
       Maintenance: rotate when SSL.com publishes a new root (valid
       through 2041).
     root_cert: trust-sources/c2pa-tsa-fallback/fallback-tsa-roots.pem
-    # As for DigiCert: the web-signer records these stamps as trusted, the
-    # app doesn't.
-    client_bundle: false
