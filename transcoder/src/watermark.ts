@@ -342,7 +342,8 @@ export interface Overlay {
 /**
  * Renders the parts and builds the filter graph that draws them on media of
  * this size. `avatar` is the avatar's bytes, or null for the pastel initial;
- * one that isn't a JPEG, PNG or WebP also gets the initial.
+ * one ImageMagick can't draw, or that isn't a JPEG, PNG or WebP, also gets the
+ * initial.
  */
 export async function prepareOverlay(
   { username, label, qrUrl }: Omit<WatermarkRequest, "avatarBytes">,
@@ -363,10 +364,14 @@ export async function prepareOverlay(
   const at = (name: string) => join(dir, name);
   const format = avatar && avatarFormat(avatar);
   if (avatar && format) await writeFile(at("avatar-source"), avatar);
+  const drawInitial = () =>
+    renderInitialAvatar(username, layout.avatarSize, assets.font, at("avatar.png"), signal);
   await Promise.all([
     format
-      ? renderCircularAvatar({ path: at("avatar-source"), format }, layout.avatarSize, at("avatar.png"), signal)
-      : renderInitialAvatar(username, layout.avatarSize, assets.font, at("avatar.png"), signal),
+      ? renderCircularAvatar({ path: at("avatar-source"), format }, layout.avatarSize, at("avatar.png"), signal).catch(
+          drawInitial,
+        )
+      : drawInitial(),
     // drawtext reads its text from files, so nothing needs escaping.
     writeFile(at("username.txt"), username, "utf8"),
     label ? writeFile(at("label.txt"), labelText(label), "utf8") : null,
