@@ -17,7 +17,7 @@ import {
   type DestinationBufferAsset,
 } from "@contentauth/c2pa-node";
 import type { ManifestStoreShape } from "@realreel/c2pa-trust-core";
-import { buildServer as buildTranscoder } from "@realreel/transcoder/server";
+import { buildServer as buildTranscoder, loadAssets } from "@realreel/transcoder/server";
 import { loadTrustConfig } from "@realreel/verifier/original";
 import { verify, type VerifyResult } from "@realreel/verifier/verify";
 import piexif from "piexifjs";
@@ -136,27 +136,26 @@ export async function serve(
   return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
 }
 
-export async function startTranscoder(): Promise<{ close: () => void; url: string }> {
-  const server = buildTranscoder();
+/** `assets`: the folder of the watermark's font and images. */
+export async function startTranscoder(assets?: string): Promise<{ close: () => void; url: string }> {
+  const server = buildTranscoder(assets ? await loadAssets(assets) : undefined);
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const { port } = server.address() as AddressInfo;
   return { close: () => void server.close(), url: `http://127.0.0.1:${port}` };
 }
 
-/** Stand-ins for the watermark's font and images, which aren't in this
- * repository, for a transcoder in this process. */
-export function useWatermarkAssets(): void {
+/** Stand-ins for the watermark's font and images, which aren't in this repository. */
+export function watermarkAssets(): string {
   const assets = mkdtempSync(join(tmpdir(), "watermark-assets-"));
-  mkdirSync(join(assets, "fonts"));
-  mkdirSync(join(assets, "images"));
+  for (const folder of ["font", "logo", "label"]) mkdirSync(join(assets, folder));
   copyFileSync(
     execFileSync("fc-match", ["-f", "%{file}", "sans:bold"]).toString(),
-    join(assets, "fonts/Satoshi-Bold.otf"),
+    join(assets, "font/Satoshi-Bold.otf"),
   );
-  for (const [name, size] of [["logo-on-dark", "1200x286"], ["label-warning", "64x64"]]) {
-    execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", `color=white:s=${size}`, "-frames:v", "1", join(assets, `images/${name}.png`)]);
+  for (const [name, size] of [["logo/logo-on-dark", "1200x286"], ["label/label-warning", "64x64"]]) {
+    execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", `color=white:s=${size}`, "-frames:v", "1", join(assets, `${name}.png`)]);
   }
-  process.env.WATERMARK_ASSETS_DIR = assets;
+  return assets;
 }
 
 /** A timestamp authority under the test root, at a path as SSL.com's is. */

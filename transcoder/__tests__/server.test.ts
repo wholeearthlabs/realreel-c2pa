@@ -16,7 +16,7 @@ import {
   type WatermarkResult,
 } from "../src/protocol.js";
 import { boxes, child } from "../src/mp4-boxes.js";
-import { buildServer } from "../src/server.js";
+import { buildServer, loadAssets } from "../src/server.js";
 
 const dir = mkdtempSync(join(tmpdir(), "transcoder-test-"));
 const file = (name: string) => join(dir, name);
@@ -39,8 +39,7 @@ beforeAll(async () => {
     ...["-display_rotation", "-90", "-i", file("flat.mp4"), "-c", "copy"],
     ...["-metadata", "location=+40.6892-074.0445/", file("source.mp4")],
   );
-  process.env.WATERMARK_ASSETS_DIR = watermarkAssets();
-  server = buildServer();
+  server = buildServer(await loadAssets(watermarkAssets()));
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -222,12 +221,11 @@ function mpfIndex(jpeg: Buffer): { primaryLength: number; gainMapAt: number } {
 /** Stand-ins for the font and images, which aren't in this repository. */
 function watermarkAssets(): string {
   const assets = file("assets");
-  mkdirSync(join(assets, "fonts"), { recursive: true });
-  mkdirSync(join(assets, "images"), { recursive: true });
+  for (const folder of ["font", "logo", "label"]) mkdirSync(join(assets, folder), { recursive: true });
   const font = execFileSync("fc-match", ["-f", "%{file}", "sans:bold"]).toString();
-  copyFileSync(font, join(assets, "fonts/Satoshi-Bold.otf"));
-  ffmpeg("-f", "lavfi", "-i", "color=0xF4F0E8:s=1200x286", "-frames:v", "1", join(assets, "images/logo-on-dark.png"));
-  ffmpeg("-f", "lavfi", "-i", "color=0xFFD66E:s=64x64", "-frames:v", "1", join(assets, "images/label-warning.png"));
+  copyFileSync(font, join(assets, "font/Satoshi-Bold.otf"));
+  ffmpeg("-f", "lavfi", "-i", "color=0xF4F0E8:s=1200x286", "-frames:v", "1", join(assets, "logo/logo-on-dark.png"));
+  ffmpeg("-f", "lavfi", "-i", "color=0xFFD66E:s=64x64", "-frames:v", "1", join(assets, "label/label-warning.png"));
   return assets;
 }
 
