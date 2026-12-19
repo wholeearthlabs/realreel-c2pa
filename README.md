@@ -68,7 +68,7 @@ produces captures, trust-core describes and gates them.
 
 ## Quickstart
 
-**Prerequisites:** [Node.js](https://nodejs.org) ≥ 24, [Deno](https://deno.com) ≥ 2,
+**Prerequisites:** [Node.js](https://nodejs.org) ≥ 26, [Deno](https://deno.com) ≥ 2,
 and [Git LFS](https://git-lfs.com). The verifier's binary test fixtures live in
 LFS, so install it **before** cloning (or run `git lfs pull` after).
 

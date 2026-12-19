@@ -35,7 +35,7 @@ Guidance for AI coding agents working in this repository.
 ## Tests
 
 ```bash
-npm test                            # every suite; needs Node >= 24, Deno >= 2, ffmpeg/ffprobe and openssl
+npm test                            # every suite; needs Node >= 26, Deno >= 2, ffmpeg/ffprobe and openssl
 npm run lint                        # deno lint + fmt, then ESLint
 npm run lint:fix                    # apply what's auto-fixable
 ( cd native && npx tsc --noEmit )   # typecheck the native TS bridge (not part of npm test)

@@ -6,7 +6,7 @@
 # bookworm (not alpine): that prebuilt is glibc, not musl.
 
 # ---------- Stage 1: build ----------
-FROM --platform=linux/amd64 node:24-bookworm-slim AS builder
+FROM --platform=linux/amd64 node:26-bookworm-slim AS builder
 WORKDIR /app
 
 # build-essential: fallback if c2pa-node has no prebuilt for this arch/libc.
@@ -29,7 +29,7 @@ RUN npm run build -w trust-core
 RUN npm run build -w verifier
 
 # ---------- Stage 2: runtime base (the service and the harness share it) ----------
-FROM --platform=linux/amd64 node:24-bookworm-slim AS runtime-base
+FROM --platform=linux/amd64 node:26-bookworm-slim AS runtime-base
 WORKDIR /app
 
 # ffprobe — video metadata probe (src/derive-metadata.ts). GPL: separate
@@ -62,7 +62,7 @@ ENV TRUST_SOURCES_PATH=/app/trust-sources.yaml
 # publishes only a glibc build for Linux and it needs 2.39 (bookworm has 2.36).
 # `docker build -f verifier/Dockerfile --target crjson-harness .` — usage in
 # verifier/CRJSON_HARNESS.md.
-FROM --platform=linux/amd64 node:24-trixie-slim AS crjson-harness
+FROM --platform=linux/amd64 node:26-trixie-slim AS crjson-harness
 ARG C2PATOOL_VERSION=0.29.1
 ARG C2PATOOL_SHA256=04f801bf0213ea0bc687a75eecf25ee91ba82d8a1e1cd54b6cfedb8fbfcb5ed3
 RUN apt-get update \
