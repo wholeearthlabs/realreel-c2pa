@@ -39,7 +39,7 @@ const C2PA_PODFILE_SENTINEL = '# c2pa-ios-spm-pod-attach';
 // sentinel) because it updates infrequently and is internal to this plugin.
 //
 // Deliberately an EXACT pin, whereas c2pa-swift requires swift-certificates
-// `.upToNextMajor(from: "1.19.4")` (0.0.14). 1.21.0 is within that range, so SPM
+// `.upToNextMajor(from: "1.19.4")` (0.1.0). 1.21.0 is within that range, so SPM
 // unifies on it and the exact pin is a conservative, reproducible choice. Move
 // it whenever a c2pa-swift bump raises that floor — SPM can't resolve an exact
 // pin below it.

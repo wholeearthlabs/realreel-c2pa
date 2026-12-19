@@ -20,8 +20,8 @@ dependencies {
   // android/build.gradle allprojects.repositories. Requires API 28+, which
   // our app sets via expo-build-properties (see app.config.ts).
   // Version pinned here; update in lockstep with C2PA.version on iOS.
-  // 0.0.14 embeds c2pa-rs 0.91.2 and its AAR requires compileSdk >= 36.
-  implementation 'com.github.contentauth:c2pa-android:0.0.14'
+  // 0.1.2 embeds c2pa-rs 0.92.2 and its AAR requires compileSdk >= 36.
+  implementation 'com.github.contentauth:c2pa-android:0.1.2'
 
   // AndroidX ExifInterface — broader EXIF tag coverage than the platform's
   // android.media.ExifInterface (TAG_LENS_MAKE / TAG_LENS_MODEL, plus a
