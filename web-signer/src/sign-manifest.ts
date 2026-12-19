@@ -117,8 +117,7 @@ async function readUnverified(asset: MediaAsset): Promise<ManifestStoreShape> {
   return reader!.json() as unknown as ManifestStoreShape;
 }
 
-// Same values as the native modules' SIGN_SETTINGS_JSON, which doesn't
-// timestamp the original yet.
+// Same values as the native modules' UPLOAD_SETTINGS_JSON.
 function signingSettings(
   { trustConfig, timestampOriginal, thumbnailLongEdge }: SignRequest,
   timestampAuthority: string,

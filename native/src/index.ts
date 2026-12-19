@@ -540,14 +540,19 @@ export interface SignC2PAUploadOptions {
    * later expires still verifies, and the asset's "signed at" claim is
    * externally anchored rather than self-asserted.
    *
+   * A parent with no timestamp gets one from the same authority, over its
+   * own signature, in the upload's `c2pa.time-stamp` assertion. The capture's
+   * cert is then judged as of that stamp, so the upload outlives it.
+   *
    * Stage 2 is always online (uploads require network), so the TSA
    * fetch is in-band. Native passes this through unchanged; the
    * underlying wrapper handles the HTTP round-trip and COSE assembly.
    * On TSA fetch failure (network error, 5xx, untrusted cert), the
    * whole sign fails with C2PA_SIGN_FAILED — JS callers handle
-   * provider fallback (e.g. DigiCert → SSL.com) at the wrapper layer.
+   * provider fallback at the wrapper layer.
    *
-   * Omitted / undefined → no TSA token embedded.
+   * Omitted / undefined → no TSA token embedded, and the sign fails with
+   * C2PA_SIGN_FAILED if the parent has no timestamp of its own.
    */
   tsaUrl?: string;
 
@@ -612,8 +617,8 @@ export interface SignTimestampUpdateManifestOptions {
    * c2pa-rs fetches a timestamp token over the PARENT's (Stage-1's) COSE
    * signature and bakes a `c2pa.time-stamp` assertion (keyed by the Stage-1
    * URN) into the Update Manifest. This is the offline-drain analogue of the
-   * inline `sigTst2` an online capture embeds — same provider stack
-   * (DigiCert → SSL.com), provider-fallback handled JS-side by the caller via
+   * inline `sigTst2` an online capture embeds — same provider stack,
+   * provider-fallback handled JS-side by the caller via
    * `withTsaFallback`. On TSA fetch failure the sign throws
    * `C2PA_SIGN_FAILED`; the caller retries the alternate provider then leaves
    * the entry queued for a later drain (the gallery asset is never mutated

@@ -683,21 +683,20 @@ public class PhotoAttestModule: Module {
 
   // c2pa-rs settings, for the context of each Builder and Reader. c2pa-rs
   // ignores a key it doesn't know, so a misspelled one is silent. Mirror of
-  // Android SIGN_SETTINGS_JSON / UPDATE_MANIFEST_SETTINGS_JSON.
+  // Android's SIGN_, UPLOAD_, UPDATE_MANIFEST_ and READ_BACK_SETTINGS_JSON.
   //
   // verify_trust / verify_after_sign are off (see signCaptureManifest's comment).
   //
-  // Capture + Stage-2 upload: auto-timestamp OFF (their TSA, when any, is the
-  // inline sigTst2 c2pa-rs fetches over the CURRENT signature via the signer's
-  // tsa URL — not a parent-scoped c2pa.timestamp assertion).
+  // Capture: auto-timestamp OFF. Its TSA, when any, is the inline sigTst2
+  // c2pa-rs fetches over the CURRENT signature via the signer's tsa URL.
   //
   // remote_manifest_fetch / ocsp_fetch pinned false — validating a
   // user-chosen parent must never make the device issue an outbound request
   // (Android twin's SIGN_SETTINGS_JSON comment has the full rationale).
   //
   // builder.created_assertion_labels — routes the assertions c2pa-rs
-  // generates for us (parent ingredient, thumbnails, the drain's
-  // c2pa.time-stamp, and c2pa.actions on any path that doesn't author one)
+  // generates for us (parent ingredient, thumbnails, the drain's and the
+  // upload's c2pa.time-stamp, and c2pa.actions on any path that doesn't author one)
   // into the claim's `created_assertions`, i.e. attributed to the signer,
   // instead of c2pa-rs's default `gathered` ("not sourced from the claim
   // generator", spec 2.4 §10.2.2; §18.15.2 requires the actions assertion
@@ -720,6 +719,14 @@ public class PhotoAttestModule: Module {
   private static let SIGN_SETTINGS_JSON =
     #"{"version":1,"# + CORE_SETTINGS_JSON + #","verify":{"verify_trust":false,"verify_after_sign":false,"remote_manifest_fetch":false,"ocsp_fetch":false},"builder":{"auto_timestamp_assertion":{"enabled":false},"# + BUILDER_SETTINGS_JSON + #"}}"#
 
+  // Stage-2 upload: also timestamps the PARENT's signature, in the upload's own
+  // c2pa.time-stamp assertion, unless the parent has a timestamp. The capture's
+  // certificate is then judged as of the stamp, so the upload outlives it.
+  // Keep skip_existing=true: given both, c2pa-rs uses the assertion's timestamp
+  // and ignores the signature's own, the reverse of C2PA 2.5 §14.8.1.2.
+  private static let UPLOAD_SETTINGS_JSON =
+    #"{"version":1,"# + CORE_SETTINGS_JSON + #","verify":{"verify_trust":false,"verify_after_sign":false,"remote_manifest_fetch":false,"ocsp_fetch":false},"builder":{"auto_timestamp_assertion":{"enabled":true,"skip_existing":true,"fetch_scope":"parent"},"# + BUILDER_SETTINGS_JSON + #"}}"#
+
   // Update-Manifest drain: auto-timestamp ON with fetch_scope=parent, so
   // c2pa-rs stamps the PARENT (Stage-1) signature it auto-incorporates from the
   // source asset and bakes the c2pa.timestamp assertion. skip_existing=false —
@@ -731,6 +738,11 @@ public class PhotoAttestModule: Module {
   // root outside the trust pool) — this pins the fallback off.
   private static let UPDATE_MANIFEST_SETTINGS_JSON =
     #"{"version":1,"# + CORE_SETTINGS_JSON + #","verify":{"verify_trust":false,"verify_after_sign":false,"remote_manifest_fetch":false,"ocsp_fetch":false},"builder":{"auto_timestamp_assertion":{"enabled":true,"skip_existing":false,"fetch_scope":"parent"},"thumbnail":{"enabled":false},"# + BUILDER_SETTINGS_JSON + #"}}"#
+
+  // Reads back a file this module just signed, without hashing it again, which
+  // would be slow for a video.
+  private static let READ_BACK_SETTINGS_JSON =
+    #"{"version":1,"verify":{"verify_after_reading":false,"remote_manifest_fetch":false,"ocsp_fetch":false}}"#
 
   // claim_generator_info.specVersion — the spec version this signer targets,
   // in the SemVer form the spec's CDDL requires; the Conformance Program
@@ -1101,7 +1113,7 @@ public class PhotoAttestModule: Module {
       )
 
       let builder = try Builder(
-        context: contextWithTrustAnchors(SIGN_SETTINGS_JSON, trustAnchors: trustAnchors),
+        context: contextWithTrustAnchors(UPLOAD_SETTINGS_JSON, trustAnchors: trustAnchors),
         manifestJSON: manifestJSON
       )
       try builder.setIntent(.edit)
@@ -1138,9 +1150,9 @@ public class PhotoAttestModule: Module {
 
       // TSA: when JS passes a tsaUrl, c2pa-ios (via c2pa-rs) fetches an
       // RFC 3161 token over the COSE signature at sign time and embeds
-      // it in the COSE unprotected header (sigTst2). On TSA fetch failure
-      // the whole sign throws — JS layer handles provider fallback
-      // (DigiCert → SSL.com) at the wrapper level.
+      // it in the COSE unprotected header (sigTst2), and a second one over the
+      // parent's signature if it has none (UPLOAD_SETTINGS_JSON). On TSA fetch
+      // failure the whole sign throws, and the JS layer tries the next provider.
       //
       // Normalize the URL string before constructing URL: trim whitespace
       // and treat empty as nil. Without this, URL(string: "") returns a
@@ -1165,6 +1177,17 @@ public class PhotoAttestModule: Module {
         destination: destStream,
         signer: signer
       )
+
+      let readStream = try Stream(readFrom: destURL)
+      let reader = try Reader(
+        context: c2paContext(READ_BACK_SETTINGS_JSON), format: transformedFormat.mime, stream: readStream
+      )
+      if try isParentUnstamped(reader.json()) {
+        throw PhotoAttestError(
+          code: "C2PA_SIGN_FAILED",
+          message: "The upload leaves its capture without a timestamp"
+        )
+      }
 
       destPath = destURL.path
     } catch let error as PhotoAttestError {
@@ -1503,20 +1526,70 @@ public class PhotoAttestModule: Module {
     var depth = 0
     // Cap matches the verifier + client gate (MAX_UPDATE_MANIFEST_DEPTH = 4);
     // fails open to the active urn, so it can never crash.
-    while depth < 4 {
-      guard let m = manifests[cur] as? [String: Any] else { break }
-      let assertions = (m["assertions"] as? [[String: Any]]) ?? []
-      let hasTimestamp = assertions.contains { ($0["label"] as? String) == "c2pa.time-stamp" }
-      let ingredients = (m["ingredients"] as? [[String: Any]]) ?? []
-      let parentLabel = ingredients
-        .first { ($0["relationship"] as? String) == "parentOf" }?["active_manifest"] as? String
-      // Only an interposed timestamp Update Manifest (has c2pa.time-stamp AND a
-      // parentOf) is walked past; the capture (no timestamp assertion) ends it.
-      guard hasTimestamp, let parent = parentLabel, !parent.isEmpty else { break }
+    while depth < 4,
+          let manifest = manifests[cur] as? [String: Any],
+          let parent = updateManifestParent(manifest) {
       cur = parent
       depth += 1
     }
     return cur
+  }
+
+  // The label of the capture `manifest` timestamps, or nil if it isn't a
+  // timestamp Update Manifest. An upload can carry a c2pa.time-stamp and a
+  // parent too, so this asks for what trust-core's isTimestampUpdateManifest
+  // does. Lockstep with it and with Android.
+  private static func updateManifestParent(_ manifest: [String: Any]) -> String? {
+    let assertions = manifest["assertions"] as? [[String: Any]] ?? []
+    let labels = assertions.compactMap { $0["label"] as? String }
+    let actions = assertions
+      .filter { ["c2pa.actions", "c2pa.actions.v2"].contains($0["label"] as? String ?? "") }
+      .flatMap { ($0["data"] as? [String: Any])?["actions"] as? [[String: Any]] ?? [] }
+    let signature = manifest["signature_info"] as? [String: Any]
+    guard
+      labels.contains("c2pa.time-stamp"),
+      !labels.contains(where: { $0.hasPrefix("org.realreel.") }),
+      actions.allSatisfy({ $0["action"] as? String == "c2pa.opened" && $0["related"] == nil }),
+      signature?["issuer"] as? String == "Whole Earth Labs LLC",
+      ["RealReel iOS", "RealReel Android"].contains(signature?["common_name"] as? String ?? "")
+    else { return nil }
+    return soleParentLabel(manifest)
+  }
+
+  // The label of `manifest`'s one ingredient, or nil unless that is a parentOf.
+  private static func soleParentLabel(_ manifest: [String: Any]) -> String? {
+    guard
+      let ingredients = manifest["ingredients"] as? [[String: Any]],
+      ingredients.count == 1,
+      ingredients[0]["relationship"] as? String == "parentOf",
+      let label = ingredients[0]["active_manifest"] as? String,
+      !label.isEmpty
+    else { return nil }
+    return label
+  }
+
+  // Whether a signed upload leaves its parent with no timestamp, neither the
+  // parent's own nor one in the upload's c2pa.time-stamp. c2pa-rs reports
+  // nothing, and the capture would stop being trusted when its certificate
+  // expires. Any timeStamp.* code recorded for the parent means it has its own.
+  // Mirror of trust-core's isParentUnstamped and of Android.
+  private static func isParentUnstamped(_ readerJson: String) -> Bool {
+    guard
+      let root = try? JSONSerialization.jsonObject(with: Data(readerJson.utf8)) as? [String: Any],
+      let manifests = root["manifests"] as? [String: Any],
+      let upload = manifests[root["active_manifest"] as? String ?? ""] as? [String: Any],
+      let parentLabel = soleParentLabel(upload),
+      manifests[parentLabel] != nil
+    else { return true }
+    let ingredient = (upload["ingredients"] as? [[String: Any]])?.first
+    let recorded = (ingredient?["validation_results"] as? [String: Any])?["activeManifest"] as? [String: Any]
+    let codes = ["success", "informational", "failure"]
+      .flatMap { recorded?[$0] as? [[String: Any]] ?? [] }
+      .compactMap { $0["code"] as? String }
+    if codes.contains(where: { $0.hasPrefix("timeStamp.") }) { return false }
+    let stamps = (upload["assertions"] as? [[String: Any]])?
+      .first { $0["label"] as? String == "c2pa.time-stamp" }?["data"] as? [String: Any]
+    return stamps?[parentLabel] == nil
   }
 
   // Builds the org.realreel.app_attest assertion entry from a JS-supplied

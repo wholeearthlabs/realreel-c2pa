@@ -9,6 +9,7 @@
 import {
   TIMESTAMP_ASSERTION_LABEL,
   METADATA_ASSERTION_LABEL,
+  TRUSTED_ISSUERS,
 } from '@realreel/c2pa-trust-core';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -22,9 +23,15 @@ const sources = [
     'android/src/main/java/expo/modules/photoattest/PhotoAttestModule.kt',
   ],
 ];
+const { issuerMatch, commonNameMatch } = TRUSTED_ISSUERS.find(
+  ({ id }) => id === 'realreel',
+);
 const labels = [
   ['TIMESTAMP_ASSERTION_LABEL', TIMESTAMP_ASSERTION_LABEL],
   ['METADATA_ASSERTION_LABEL', METADATA_ASSERTION_LABEL],
+  // The signer of a timestamp Update Manifest (updateManifestParent).
+  ['realreel issuerMatch', issuerMatch],
+  ...commonNameMatch.map((name) => ['realreel commonNameMatch', name]),
 ];
 
 // Second guard, same file: every assertion label the signer authors must be

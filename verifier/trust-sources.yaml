@@ -180,8 +180,8 @@ tsa_roots:
       Used for:
         - Timestamps on captures we receive but didn't sign: Pixel's
           Stage 1 is stamped by Google's C2PA TSA.
-        - Timestamps on what the web-signer signs, which asks SSL.com's
-          C2PA service (https://ts-c2pa.ssl.com/ecc) first.
+        - Timestamps on what the app and the web-signer sign. Both ask
+          SSL.com's C2PA service (https://ts-c2pa.ssl.com/ecc) first.
       The client consults it too: the client passes the generated
       trust-core bundle (which includes this file) into photo-attest at
       Stage-2 sign time, so the parent-ingredient validation c2pa-rs
@@ -191,8 +191,9 @@ tsa_roots:
   - id: digicert-tsa
     name: DigiCert Trusted Root G4
     description: |
-      Anchors http://timestamp.digicert.com: the app's first choice, and
-      the web-signer's backup when SSL.com's C2PA service is down.
+      Anchors http://timestamp.digicert.com: the backup of the app and the
+      web-signer when SSL.com's C2PA service is down, and the first choice
+      of older app versions.
 
       Not on the C2PA TSA Trust List, so validators that use only that
       list read these timestamps as untrusted. The app and the web-signer
@@ -208,10 +209,9 @@ tsa_roots:
   - id: c2pa-tsa-fallback
     name: SSL.com Root Certification Authority RSA
     description: |
-      Anchors http://ts.ssl.com, SSL.com's general-purpose TSA: the app's
-      FALLBACK when DigiCert is down. The app's TSA client emits a Sentry
-      warning whenever it engages. Not on the C2PA TSA Trust List; don't
-      confuse it with SSL.com's C2PA service, whose root is.
+      Anchors http://ts.ssl.com, SSL.com's general-purpose TSA: the backup
+      of older app versions. Not on the C2PA TSA Trust List; don't confuse
+      it with SSL.com's C2PA service, whose root is.
 
       Remove it only once no supported app version stamps with
       ts.ssl.com, or uploads that do are rejected.
