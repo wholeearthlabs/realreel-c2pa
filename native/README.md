@@ -97,13 +97,14 @@ These are methods on `PhotoAttest` (the default export, also named);
 
 ### Trust anchors at ingest
 
-`signC2PAUpload()` and `signTimestampUpdateManifest()` take `trustAnchorsPem`, a
-concatenated PEM pool (CA + TSA roots) that c2pa-rs validates the parent
-ingredient against, recording the outcome in the signed `c2pa.ingredient.v3`
-`validationResults` — C2PA generator conformance requires consulting the CA and
-TSA Trust Lists at ingest. Pass `CLIENT_TRUST_ANCHORS_PEM` from
-`@realreel/c2pa-trust-core/trust-anchors`. Trust failures, and a pool the native
-build can't load, are recorded or degraded, never thrown; see the option's JSDoc.
+`signC2PAUpload()` and `signTimestampUpdateManifest()` take `trustAnchors`: the
+signer and timestamp roots that c2pa-rs validates the parent ingredient against,
+recording the outcome in the signed `c2pa.ingredient.v3` `validationResults`.
+C2PA generator conformance requires consulting the CA and TSA Trust Lists at
+ingest. Pass `CLIENT_TRUST_ANCHORS` from
+`@realreel/c2pa-trust-core/trust-anchors`. Trust failures are recorded, never
+thrown. Anchors that are missing or that the native build can't load are logged,
+and the sign goes ahead without them; see the option's JSDoc.
 
 ### File paths
 
@@ -141,78 +142,27 @@ two in lockstep.
 - Check which c2pa-rs each release embeds before bumping: c2pa-swift's
   `Configurations/Base.xcconfig` (`C2PA_VERSION`) and c2pa-android's
   `library/gradle.properties` (`c2paVersion`).
+- c2pa-swift's `Package.swift` sets the oldest Swift, and so the oldest Xcode,
+  that can build it (0.1.0: Swift 6.3).
+- A consuming app that reads manifests with its own module moves to the same
+  versions.
 
-### Migrating to c2pa-rs 0.92 (required before any bump past 0.91.8)
+c2pa-rs ignores a settings key it doesn't know, so a renamed or removed one
+fails silently. On every bump, check the keys in both platforms' settings JSON
+against c2pa-rs `sdk/src/settings/`, and that a second settings update still
+rejects an unreadable anchor (`settingsWithTrustAnchors` on Android,
+`contextWithTrustAnchors` on iOS).
 
-c2pa-rs 0.92 removes two things this module uses, and neither removal fails
-loudly. Do both, in lockstep, on the bump that
-crosses 0.92. A bump to 0.91.9 or 0.91.10 already needs the two anchor entries
-in step 2 below.
+Then test on an iPhone and an Android phone:
 
-#### Trust anchors → `trust.anchors[]`
-
-`settingsWithTrustAnchors` (both platforms) writes the trust pool as the
-deprecated `trust.trust_anchors`. 0.92 removes that field, and **unknown settings
-keys are ignored** — so bumping without this migration signs anchorless with no
-error, and every recorded parent validation reads `untrusted`.
-
-The module writes it because on 0.91 it is the only form parsed at settings load
-(`merge_legacy_trust_anchors` in c2pa-rs `sdk/src/settings/mod.rs`),
-so a pool the engine can't read throws into the anchorless-with-a-log fallback;
-`trust.anchors[]` entries are merged in unchecked and would fail later, past it.
-
-When a c2pa-swift / c2pa-android release moves to c2pa-rs ≥ 0.92:
-
-1. Confirm the new engine parses `trust.anchors[]` at load (`with_string` /
-   `from_string` → the anchors get `test_load_trust` / `validate()`). If it
-   doesn't, keep the bad-pool fallback honest another way first, e.g. parse the
-   pool natively.
-2. Switch both platforms, in lockstep, to this shape:
-
-   ```json
-   "trust": {
-     "anchors": [
-       { "trust_kind": "manifest", "trust_uri": "system_anchors", "trust_anchors": "<CA roots>" },
-       { "trust_kind": "tsa", "trust_uri": "system_anchors", "trust_anchors": "<TSA roots>" }
-     ]
-   }
-   ```
-
-   - Drop `trust_config`, here and in the base settings
-     (`TRUST_SETTINGS_JSON`): 0.92 keeps its built-in EKU list when it loads
-     settings. Not before then: without it, 0.91 records a ProofMode-style
-     parent as `signingCredential.invalid`.
-   - Keep the two entries apart: from 0.91.9 a timestamp is checked against
-     `tsa` anchors alone, and from 0.92 a signer against `manifest` ones.
-     `CLIENT_TRUST_ANCHORS_PEM` is one bundle, so trust-core has to export the
-     two halves first.
-3. Device-test both platforms: a Stage-2 upload's recorded ingredient shows
-   `signingCredential.trusted` and `timeStamp.trusted` (`untrusted` means the
-   anchors didn't load), and a dev build fed a truncated PEM as
-   `trustAnchorsPem` still signs and logs `trust-anchor settings load failed`.
-4. Update this section and both `settingsWithTrustAnchors` comments.
-
-#### Thread-local settings → explicit contexts
-
-0.92 also removes `c2pa_load_settings` (`Signer.loadSettings` /
-`C2PASigner.loadSettings`) and `c2pa_builder_from_json` (iOS's context-less
-`Builder(manifestJSON:)`). c2pa-swift's context-less `Reader` runs on c2pa-rs
-**defaults**, which is why every read here passes an explicit context. Expect the
-same of a context-less `Builder`: it would sign silently with no `created_assertion_labels`, no auto-timestamp or
-thumbnail pins, and no trust pool.
-
-1. **iOS:** build every `Builder` from a context carrying the path's settings
-   JSON (`SIGN_SETTINGS_JSON` / `UPDATE_MANIFEST_SETTINGS_JSON`, plus the trust
-   pool), as Android already does, then delete the `Signer.loadSettings` calls
-   and their defers. That also retires the thread-local merge workarounds: the
-   explicit `enabled` pins and the lingering-anchor caveat in
-   `settingsWithTrustAnchors`.
-2. **Android:** delete the remaining `C2PASigner.loadSettings` calls — every
-   Reader and Builder is context-based, so they're inert.
-3. **The consuming app:** any module of its own that calls the context-less
-   `Reader` needs the same explicit context.
-4. Device-test thumbnails, auto-timestamping on drains, and `created_assertions`
-   on both platforms, not just trust.
+- A photo and a video: capture, upload, and an offline capture stamped by the
+  drain. Each upload passes the verifier.
+- The upload's recorded ingredient shows `signingCredential.trusted` and
+  `timeStamp.trusted`. `untrusted` means the anchors didn't load.
+- Photos have a claim thumbnail, the drain's manifest has a `c2pa.time-stamp`
+  and no thumbnail, and every assertion is in `created_assertions`.
+- A dev build given a truncated PEM in `trustAnchors` still signs and logs
+  `trust-anchor settings load failed`.
 
 ## Roadmap
 
