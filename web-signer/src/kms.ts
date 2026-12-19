@@ -6,7 +6,7 @@ import type { GoogleIdentity } from "./google.js";
 import type { Key } from "./signing-key.js";
 
 export const KMS_API = "https://cloudkms.googleapis.com/v1";
-const ALGORITHM = "EC_SIGN_P256_SHA256";
+const ALGORITHM = "EC_SIGN_P384_SHA384";
 const TIMEOUT_MS = 10_000;
 
 /** `version` is projects/…/cryptoKeys/…/cryptoKeyVersions/<n>. */
@@ -33,13 +33,13 @@ export async function kmsKey(version: string, google: GoogleIdentity, api = KMS_
   return {
     publicKey,
     async sign(data) {
-      const digest = createHash("sha256").update(data).digest("base64");
+      const digest = createHash("sha384").update(data).digest("base64");
       const { signature } = await call<{ signature: string }>(":asymmetricSign", {
-        digest: { sha256: digest },
+        digest: { sha384: digest },
       });
       const der = Buffer.from(signature, "base64");
       // Covers what KMS's CRC32C fields would, and that it was this key.
-      if (!verify("sha256", data, { key: publicKey, dsaEncoding: "der" }, der)) {
+      if (!verify("sha384", data, { key: publicKey, dsaEncoding: "der" }, der)) {
         throw new Error("Cloud KMS returned a signature that does not verify");
       }
       return der;

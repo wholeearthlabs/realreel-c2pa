@@ -128,13 +128,13 @@ const SUBJECT = der(
     der(0x31, der(0x30, der(0x06, Buffer.from(oid, "hex")), der(type, Buffer.from(value)))),
   ),
 );
-const ECDSA_WITH_SHA256 = der(0x30, der(0x06, Buffer.from("2a8648ce3d040302", "hex")));
+const ECDSA_WITH_SHA384 = der(0x30, der(0x06, Buffer.from("2a8648ce3d040303", "hex")));
 
 /** A PKCS#10 request signed by `key`, which proves to the CA that we hold it. */
 export async function certificateRequest(key: Key): Promise<string> {
   const spki = key.publicKey.export({ type: "spki", format: "der" });
   const info = der(0x30, der(0x02, Buffer.of(0)), SUBJECT, spki, der(0xa0));
-  const request = der(0x30, info, ECDSA_WITH_SHA256, der(0x03, Buffer.of(0), await key.sign(info)));
+  const request = der(0x30, info, ECDSA_WITH_SHA384, der(0x03, Buffer.of(0), await key.sign(info)));
   const lines = request.toString("base64").match(/.{1,64}/g)!.join("\n");
   return `-----BEGIN CERTIFICATE REQUEST-----\n${lines}\n-----END CERTIFICATE REQUEST-----\n`;
 }

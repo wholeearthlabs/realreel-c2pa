@@ -169,14 +169,14 @@ it("calls the transcoder with an ID token for its own URL", async () => {
 });
 
 it("turns DER signatures into COSE's r||s, short and long values alike", () => {
-  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-384" });
   const seen = new Set<string>();
   for (let i = 0; seen.size < 2; i++) {
     const data = Buffer.from(`message ${i}`);
-    const raw = derToRaw(sign("sha256", data, privateKey));
-    expect(verify("sha256", data, { key: publicKey, dsaEncoding: "ieee-p1363" }, raw)).toBe(true);
+    const raw = derToRaw(sign("sha384", data, privateKey));
+    expect(verify("sha384", data, { key: publicKey, dsaEncoding: "ieee-p1363" }, raw)).toBe(true);
     // A leading zero byte in DER, or none to spare.
-    if (raw[0]! >= 0x80 || raw[32]! >= 0x80) seen.add("long");
-    if (raw[0] === 0 || raw[32] === 0) seen.add("short");
+    if (raw[0]! >= 0x80 || raw[48]! >= 0x80) seen.add("long");
+    if (raw[0] === 0 || raw[48] === 0) seen.add("short");
   }
 });
