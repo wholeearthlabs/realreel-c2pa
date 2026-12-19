@@ -302,8 +302,9 @@ async function main(): Promise<void> {
     },
     "web-signer configured",
   );
-  // Doesn't hold up startup: only signing needs it, and waits for it.
-  void certificate.refresh();
+  // Before listening: Cloud Run may pause an instance that has no request, and a
+  // request would then find this one timed out.
+  await certificate.refresh();
   await fastify.listen({ port: config.port, host: "0.0.0.0" });
 }
 
