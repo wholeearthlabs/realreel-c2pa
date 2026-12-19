@@ -392,7 +392,7 @@ Deno.test("HEAD leaf requests are not relayed (body would be discarded)", async 
   assertEq(calls.length, 0, "forwarder untouched");
 });
 
-Deno.test("a leaf CertID with no forwarder configured is unauthorized (pre-cutover)", async () => {
+Deno.test("a leaf CertID with no forwarder configured is unauthorized", async () => {
   const res = await handleRequest(post(leafRequest(OID_SHA256)), assets, store);
   await expectOcsp(res, OCSP_UNAUTHORIZED, "leaf-no-forwarder");
 });

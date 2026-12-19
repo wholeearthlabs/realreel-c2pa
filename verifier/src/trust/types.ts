@@ -10,16 +10,18 @@
 // dispatcher read from the same authoritative list.
 
 // Verification profile = role this trust anchor plays at ingestion.
-//   "realreel"          — eligible to sign the ACTIVE (Stage 2) manifest.
-//                         The only profile the verifier dispatches at
-//                         ingestion (see verify.ts force-wrap gate).
+//   "realreel"          — eligible to sign a capture and the ACTIVE (Stage 2)
+//                         manifest, with a key enrolled on a device.
+//   "realreel_web"      — eligible to sign the ACTIVE manifest of an upload
+//                         made on the website, and nothing else: refused as a
+//                         capture and as a timestamp Update Manifest.
 //   "wrap_parent_only"  — trusted ONLY as a Stage 1 parent inside a
 //                         RealReel-wrapped upload (today: Pixel and ProofMode). Its
 //                         root sits in the c2pa-node trust bundle so
 //                         parent-chain validation succeeds, but a raw
 //                         single-stage upload chained to this root is
 //                         rejected at the force-wrap gate.
-export type VerificationProfile = "realreel" | "wrap_parent_only";
+export type VerificationProfile = "realreel" | "realreel_web" | "wrap_parent_only";
 
 /** Network revocation for the certificates a source signs with. A source
  * that declares it gets a capture accepted only on the responder's
@@ -54,15 +56,7 @@ export interface TrustSource extends TrustSourceConfig {
  * `tsa_roots:` array. A TSA root is NOT a content issuer — it only validates
  * RFC 3161 timestamp tokens (sigTst2) embedded in COSE signatures, so it has
  * no verification_profile and no TRUSTED_ISSUERS
- * lockstep. Its PEM is concatenated into the SAME `trustAnchorsBundle`
- * c2pa-node consumes (c2pa-rs uses one trust pool for both signing-cert and
- * TSA validation).
- *
- * The bundled list is typically the full C2PA TSA Trust List
- * (https://github.com/c2pa-org/conformance-public/blob/main/trust-list/C2PA-TSA-TRUST-LIST.pem)
- * — wider than what we emit (DigiCert + SSL.com), but harmless since we still
- * only sign through our two providers, and it future-proofs against C2PA
- * adding more vetted TSAs.
+ * lockstep. Its PEM goes into `tsaAnchorsPem`, apart from the signers' roots.
  */
 export interface TsaRootConfig {
   id: string;
@@ -88,23 +82,23 @@ export interface TrustConfig {
   /** TSA roots from trust-sources.yaml's `tsa_roots:` (post-load). */
   tsaRoots: TsaRoot[];
 
-  /** Concatenated PEM bundle for c2pa-node's settings.trust.trust_anchors:
-   *  signer roots AND TSA roots. Pooling is forced — c2pa-rs uses one pool
-   *  for both and offers no separate TSA anchor setting (checked against
-   *  c2pa-node 0.8.0 / c2pa-rs 0.90.1).
+  /** Every source's root, as one PEM bundle: the anchors that may vouch for a
+   *  claim's signer. */
+  signerAnchorsPem: string;
+
+  /** Every TSA root, as one PEM bundle: the anchors that may vouch for a
+   *  timestamp. Kept apart because c2pa-rs checks a timestamp against TSA
+   *  anchors alone, and a signer against the others alone.
    *
-   *  ⚠️ RESIDUAL + MITIGATION: chain validation alone would accept a
-   *  manifest chaining to a pooled TSA root (DigiCert, SSL.com) as readily
-   *  as one chaining to a camera root. The POLICY layer scopes each
-   *  anchor's role — active manifest must resolve to a `realreel`-profile
-   *  source (force-wrap) and the capture to a capture-capable source
-   *  (enforceParentTrustSource); both keyed on an EXACT match of the leaf's
-   *  organization (TRUSTED_ISSUERS), which a cert from another pooled CA
-   *  meets only if that CA vetted an organization with exactly that legal
-   *  name. With NETWORK_REVOCATION=true, a third-party capture must also
-   *  get a fetched notRevoked from its own source's OCSP responder. If
-   *  c2pa-rs grows a distinct TSA anchor setting, split this bundle. */
-  trustAnchorsBundle: string;
+   *  ⚠️ Chain validation says only that some source's root vouches for a
+   *  signer. The POLICY layer scopes it to one: the active manifest must
+   *  resolve to a `realreel` or `realreel_web` source (force-wrap) and the
+   *  capture to a capture-capable source (enforceParentTrustSource), both keyed
+   *  on an EXACT match of the leaf's organization (TRUSTED_ISSUERS), which a
+   *  cert from another source's CA meets only if that CA vetted an organization
+   *  with exactly that legal name. With NETWORK_REVOCATION=true, a third-party capture must also
+   *  get a fetched notRevoked from its own source's OCSP responder. */
+  tsaAnchorsPem: string;
 
   /** Set of source ids whose PEM loaded successfully. Read by
    * identifyTrustSource() on every /verify request — pre-computed so it isn't

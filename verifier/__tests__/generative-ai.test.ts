@@ -5,16 +5,16 @@
 //     trainedAlgorithmicMedia is refused; a Pixel computationalCapture is not.
 //   - End to end through verify(): fixtures/ai-generated-signed.jpg is a
 //     single-stage JPEG whose c2pa.created declares trainedAlgorithmicMedia,
-//     signed by a throwaway P-256 leaf (subject O "Whole Earth Labs LLC", so
-//     the dispatcher routes it to `realreel`; CN "AI Fixture Leaf") under
+//     signed by a throwaway P-256 leaf (subject O "Whole Earth Labs LLC",
+//     CN "RealReel iOS", so the dispatcher routes it to `realreel`) under
 //     fixtures/ai-generated-test-root.pem (CN "AI Fixture Test Root"; no
 //     production trust decision references it). Anchored at that root the
 //     chain is trusted and the single-stage shape would otherwise fail the
 //     profile as MANIFEST_MALFORMED; under the production anchors it is
 //     untrusted and would otherwise read UNTRUSTED_ISSUER. Both read
 //     AI_GENERATED: the gate sits ahead of issuer resolution and every
-//     structural rule. Signed with c2patool 0.27.15 on 2026-08-25 from
-//     synthetic-usercomment.jpg; the leaf key was discarded.
+//     structural rule. Signed with c2patool 0.28.4 on 2026-12-16 from
+//     synthetic-usercomment.jpg; the keys were discarded.
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";

@@ -10,6 +10,7 @@ export {
 export {
   APP_ATTEST_LABEL,
   PLAY_INTEGRITY_LABEL,
+  WEB_UPLOAD_LABEL,
   requireFreshCapture,
   resolveParentOfIngredient,
   isTimestampUpdateManifest,

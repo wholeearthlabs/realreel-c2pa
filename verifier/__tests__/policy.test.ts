@@ -56,6 +56,8 @@ const resolveSource = makeTrustSourceResolver(trustConfig);
 const FIXTURE_USER_ID = "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa";
 const STAGE_1_SERIAL = "1111111111";
 const STAGE_2_SERIAL = "2222222222";
+const DEVICE_SIGNER = { issuer: "Whole Earth Labs LLC", common_name: "RealReel iOS" };
+const WEB_SIGNER = { issuer: "Whole Earth Labs LLC", common_name: "RealReel Web" };
 
 beforeEach(() => {
   vi.mocked(lookupSigningKeyRevocation).mockReset();
@@ -271,10 +273,9 @@ function makeRealReelStore(opts: {
     cert_serial_number: STAGE_1_SERIAL,
   };
   if (opts.stage1?.issuer !== null) {
-    stage1SignatureInfo.issuer = opts.stage1?.issuer ?? "Whole Earth Labs LLC";
-  }
-  if (opts.stage1?.commonName !== undefined) {
-    stage1SignatureInfo.common_name = opts.stage1.commonName;
+    Object.assign(stage1SignatureInfo, DEVICE_SIGNER);
+    if (opts.stage1?.issuer) stage1SignatureInfo.issuer = opts.stage1.issuer;
+    if (opts.stage1?.commonName) stage1SignatureInfo.common_name = opts.stage1.commonName;
   }
 
   return {
@@ -284,12 +285,14 @@ function makeRealReelStore(opts: {
       // manifest object; the content-hash anchor (buildContentIdentity) reads it.
       "urn:test:stage1": {
         label: "urn:test:stage1",
+        claim_version: 2,
         signature_info: stage1SignatureInfo,
         ingredients: opts.stage1?.ingredients ?? [],
         assertions: stage1Assertions,
       },
       "urn:test:stage2": {
         label: "urn:test:stage2",
+        claim_version: 2,
         signature_info: { cert_serial_number: STAGE_2_SERIAL },
         ingredients: stage2Ingredients,
         assertions: stage2Assertions,
@@ -606,8 +609,7 @@ describe("Policy — attestationRequired strict mode", () => {
     // enrollment-stored credCert pubkey. stubBothKeysWithPlatform sets both
     // pubkey columns null (a legacy pre-credCert iOS row), so cryptoInputsForRow
     // returns null — and we reject rather than fall back to the nonce-only
-    // path that would bypass the stored-pubkey check (the warn-and-pass
-    // fallback was removed entirely). Reaching ATTESTATION_INVALID (not
+    // path that would bypass the stored-pubkey check. Reaching ATTESTATION_INVALID (not
     // ATTESTATION_MISSING) also proves dispatch routed to the app_attest branch.
     stubBothKeysWithPlatform("ios", "ios");
     const store = makeRealReelStore({
@@ -674,7 +676,7 @@ describe("Policy — attestationRequired strict mode", () => {
   });
 
   it("accepts a manifest with no Stage 1 envelope (enrollment-only — Stage 1 ignored)", async () => {
-    // Stage 1 device-health was dropped (enrollment-only trust): a native
+    // Stage 1 trust is enrollment-only: a native
     // capture with no app_attest/play_integrity on Stage 1 is fine. The
     // load-bearing require check is Stage 2's attestation, present here. Uses
     // Android so the required-mode happy path doesn't need a stored App
@@ -740,9 +742,10 @@ describe("Policy — attestationRequired strict mode", () => {
       manifests: {
         "urn:test:stage1": {
           label: "urn:test:stage1",
+          claim_version: 2,
           signature_info: {
             cert_serial_number: STAGE_1_SERIAL,
-            issuer: "Whole Earth Labs LLC",
+            ...DEVICE_SIGNER,
           },
           ingredients: [],
           assertions: [
@@ -752,6 +755,7 @@ describe("Policy — attestationRequired strict mode", () => {
         },
         "urn:test:stage2": {
           label: "urn:test:stage2",
+          claim_version: 2,
           signature_info: { cert_serial_number: STAGE_2_SERIAL },
           ingredients: [
             {
@@ -820,10 +824,8 @@ describe("Policy — attestationRequired strict mode", () => {
 // The Update Manifest carries a c2pa.time-stamp assertion over Stage-1's
 // signature. verifyRealReel must walk PAST it to run the Stage-1 gates on the
 // real capture (not on the Update Manifest, which would fail the fresh-capture
-// rule). These synthetic stores drive that walk directly; the c2pa-rs-level
-// timestamp-trust validation is covered on-device against a real drained
-// fixture (see "Trusted timestamps and offline verifiability" in
-// TRUST_ARCHITECTURE.md).
+// rule). These synthetic stores drive that walk directly; what c2pa-rs does
+// with the timestamp is in capture-timestamp.test.ts.
 
 const UPDATE_SERIAL = "3333333333";
 
@@ -868,9 +870,10 @@ function makeDrainedStore(opts?: {
     manifests: {
       "urn:test:stage1": {
         label: "urn:test:stage1",
+        claim_version: 2,
         signature_info: {
           cert_serial_number: STAGE_1_SERIAL,
-          issuer: "Whole Earth Labs LLC",
+          ...DEVICE_SIGNER,
         },
         ingredients: opts?.captureIngredients ?? [],
         assertions: [
@@ -887,9 +890,10 @@ function makeDrainedStore(opts?: {
       },
       "urn:test:update": {
         label: "urn:test:update",
+        claim_version: 2,
         signature_info: {
           cert_serial_number: UPDATE_SERIAL,
-          ...(opts?.updateSigner ?? { issuer: "Whole Earth Labs LLC" }),
+          ...(opts?.updateSigner ?? DEVICE_SIGNER),
         },
         ingredients: [
           {
@@ -906,6 +910,7 @@ function makeDrainedStore(opts?: {
       },
       "urn:test:stage2": {
         label: "urn:test:stage2",
+        claim_version: 2,
         signature_info: { cert_serial_number: STAGE_2_SERIAL },
         ingredients: [
           { active_manifest: "urn:test:update", relationship: "parentOf" },
@@ -964,6 +969,22 @@ describe("Policy — content hash (per-profile dedup key)", () => {
     delete store.manifests["urn:test:stage1"].label;
     await expect(verifyRealReel(store, "realreel", resolveSource)).rejects.toMatchObject({
       code: VerifyErrorCode.MANIFEST_MALFORMED,
+    });
+  });
+});
+
+describe("Policy — claim version", () => {
+  it.each([
+    ["stage1", 1],
+    ["stage1", undefined],
+    ["update", 1],
+    ["stage2", 1],
+  ])("rejects a file whose %s manifest has claim version %s", async (name, claim_version) => {
+    const store = makeDrainedStore() as { manifests: Record<string, { claim_version?: number }> };
+    store.manifests[`urn:test:${name}`]!.claim_version = claim_version;
+    await expect(verifyRealReel(store, "realreel", resolveSource)).rejects.toMatchObject({
+      code: VerifyErrorCode.UNTRUSTED_ISSUER,
+      detail: expect.stringContaining("claim version"),
     });
   });
 });
@@ -1057,7 +1078,7 @@ describe("Policy — TSA Update Manifest walk-through", () => {
     const store = makeDrainedStore({ updateActions: ["c2pa.opened", "c2pa.resized.proportional"] });
     await expect(verifyRealReel(store, "realreel", resolveSource)).rejects.toMatchObject({
       code: VerifyErrorCode.SIGNATURE_INVALID,
-      detail: expect.stringContaining("Update Manifest"),
+      detail: expect.stringContaining("fresh capture"),
     });
   });
 
@@ -1070,17 +1091,22 @@ describe("Policy — TSA Update Manifest walk-through", () => {
 
   it.each([
     ["a wrap-mode vendor", { issuer: "Google LLC", common_name: "Pixel Camera" }],
+    ["the web-signer", WEB_SIGNER],
     ["an unknown issuer", { issuer: "Example Corp" }],
   ])("rejects an Update Manifest signed by %s", async (_, updateSigner) => {
     await expect(
       verifyRealReel(makeDrainedStore({ updateSigner }), "realreel", resolveSource),
-    ).rejects.toMatchObject({ code: VerifyErrorCode.UNTRUSTED_ISSUER });
+    ).rejects.toMatchObject({
+      code: VerifyErrorCode.SIGNATURE_INVALID,
+      detail: expect.stringContaining("fresh capture"),
+    });
   });
 
   it("rejects a chain of interposed Update Manifests deeper than the cap", async () => {
     // Build active → u1 → u2 → ... → u6 → stage1, each uN an Update Manifest.
     const manifests: Record<string, unknown> = {
       "urn:test:stage1": {
+        claim_version: 2,
         signature_info: { cert_serial_number: STAGE_1_SERIAL },
         ingredients: [],
         assertions: [
@@ -1092,7 +1118,8 @@ describe("Policy — TSA Update Manifest walk-through", () => {
     for (let i = DEPTH; i >= 1; i--) {
       const child = i === DEPTH ? "urn:test:stage1" : `urn:test:u${i + 1}`;
       manifests[`urn:test:u${i}`] = {
-        signature_info: { cert_serial_number: `u${i}`, issuer: "Whole Earth Labs LLC" },
+        claim_version: 2,
+        signature_info: { cert_serial_number: `u${i}`, ...DEVICE_SIGNER },
         ingredients: [{ active_manifest: child, relationship: "parentOf" }],
         assertions: [
           { label: "c2pa.actions.v2", data: { actions: [] } },
@@ -1101,6 +1128,7 @@ describe("Policy — TSA Update Manifest walk-through", () => {
       };
     }
     manifests["urn:test:stage2"] = {
+      claim_version: 2,
       signature_info: { cert_serial_number: STAGE_2_SERIAL },
       ingredients: [{ active_manifest: "urn:test:u1", relationship: "parentOf" }],
       assertions: [
@@ -1177,8 +1205,8 @@ describe("Policy — Stage 1 trust source (wrap_parent_only made real)", () => {
     // A pooled public CA issues real certs to any organization it vets, so a
     // lookalike name must not pass as a RealReel or Pixel capture.
     for (const stage1 of [
-      { issuer: "New Whole Earth Labs LLC" },
-      { issuer: "RealReel Media LLC" },
+      { issuer: "New Whole Earth Labs LLC", commonName: "RealReel iOS" },
+      { issuer: "RealReel Media LLC", commonName: "RealReel iOS" },
       { issuer: "NotGoogle LLC", commonName: "Pixel Camera" },
     ]) {
       await expect(
@@ -1270,7 +1298,7 @@ describe("Policy — Stage 1 hard binding (recorded sign-time verdict)", () => {
   });
 
   it("rejects a wrap-mode Pixel VIDEO with a recorded bmff mismatch — enforcement is unconditional", async () => {
-    // Pre-0.91 c2pa-rs signers record this for genuine Pixel videos too; no
+    // c2pa-rs signers below 0.91 record this for genuine Pixel videos too; no
     // exemption.
     const store = makeRealReelStore({
       stage1: { ...PIXEL_STAGE1, bindingLabel: "c2pa.hash.bmff.v3" },
@@ -1379,5 +1407,164 @@ describe("Policy — recorded ingredient results", () => {
     await expect(
       verifyRealReel(store, "realreel", resolveSource),
     ).rejects.toMatchObject({ code: VerifyErrorCode.UNTRUSTED_ISSUER });
+  });
+});
+
+// ---------------------------------------------------------------
+// Uploads signed by the web-signer
+// ---------------------------------------------------------------
+
+describe("Policy — web uploads", () => {
+  const CHALLENGE = "c2luZ2xlLXVzZS1jaGFsbGVuZ2U=";
+  type StoreOptions = Parameters<typeof makeRealReelStore>[0];
+
+  /** A web upload of a clean Pixel photo, changed by `options`. */
+  function webStore(options: StoreOptions = {}, data: object | null = { challenge: CHALLENGE }) {
+    const store = makeRealReelStore({ stage1: PIXEL_STAGE1, ...options }) as ManifestStoreShape;
+    if (data) {
+      store.manifests!["urn:test:stage2"]!.assertions!.push({ label: "org.realreel.web_upload", data });
+    }
+    return store;
+  }
+
+  const recordedFailure = (code: string) => {
+    const store = webStore();
+    const recorded = store.manifests!["urn:test:stage2"]!.ingredients![0]!.validation_results!;
+    recorded.activeManifest!.failure = [{ code }];
+    return store;
+  };
+
+  const webRow = {
+    key_id: "web-key",
+    user_id: null,
+    revoked_at: null as string | null,
+    cert_serial_number: STAGE_2_SERIAL,
+    platform: "web",
+    public_key: null,
+    app_attest_public_key: null,
+    issued_at: "2026-05-01T00:00:00.000Z",
+    expires_at: "2026-10-28T00:00:00.000Z",
+  };
+  const revoked = { ...webRow, revoked_at: "2026-06-01T00:00:00.000Z" };
+
+  /** Runs the profile as verify() does for a web upload, attestation required. */
+  function verifyWeb(
+    store: ManifestStoreShape,
+    {
+      rows = { [STAGE_2_SERIAL]: webRow } as Record<string, typeof webRow>,
+      burnWebUpload = vi.fn(async () => {}),
+      online = undefined as ManifestStoreShape | undefined,
+    } = {},
+  ) {
+    const datastore = {
+      lookup: async (serial: string) => rows[serial] ?? null,
+      burn: async () => {
+        throw new Error("a web upload has no device attestation to burn");
+      },
+      burnWebUpload,
+      ping: async () => {},
+    };
+    const result = verifyRealReel(
+      store, "realreel-web", resolveSource, undefined, true, datastore, undefined,
+      online && (async () => online), FIXTURE_USER_ID,
+    );
+    return { result, burnWebUpload };
+  }
+
+  it("burns the posting user's challenge and doesn't store it", async () => {
+    const { result, burnWebUpload } = verifyWeb(webStore());
+    const { sanitized } = await result;
+    expect(sanitized.trust_source).toBe("realreel-web");
+    expect(JSON.stringify(sanitized)).not.toContain(CHALLENGE);
+    expect(burnWebUpload.mock.calls).toEqual([[CHALLENGE, FIXTURE_USER_ID]]);
+  });
+
+  it("rejects ATTESTATION_REPLAY when the challenge can't be burned, and passes other failures on", async () => {
+    const failing = (message: string) =>
+      verifyWeb(webStore(), { burnWebUpload: vi.fn().mockRejectedValue(new Error(message)) }).result;
+    await expect(failing("attestation_challenge_unavailable: used")).rejects.toMatchObject({
+      code: VerifyErrorCode.ATTESTATION_REPLAY,
+    });
+    await expect(failing("connection refused")).rejects.toThrow(/^connection refused$/);
+  });
+
+  it.each<[string, VerifyErrorCode, ManifestStoreShape]>([
+    ["signed by an unknown issuer", VerifyErrorCode.UNTRUSTED_ISSUER, webStore({ stage1: { issuer: "Example Corp" } })],
+    [
+      "signed by the web-signer itself",
+      VerifyErrorCode.UNTRUSTED_ISSUER,
+      webStore({ stage1: { issuer: WEB_SIGNER.issuer, commonName: WEB_SIGNER.common_name } }),
+    ],
+    [
+      "whose pixels changed after signing",
+      VerifyErrorCode.PARENT_BINDING_FAILED,
+      webStore({ stage2: { recordedBinding: "mismatch" } }),
+    ],
+    [
+      "derived from another file",
+      VerifyErrorCode.SIGNATURE_INVALID,
+      webStore({
+        stage1: { ...PIXEL_STAGE1, ingredients: [{ active_manifest: "urn:test:other", relationship: "parentOf" }] },
+      }),
+    ],
+    [
+      "that declares an edit",
+      VerifyErrorCode.SIGNATURE_INVALID,
+      webStore({ stage1: { ...PIXEL_STAGE1, actions: ["c2pa.created", "c2pa.adjustedColor"] } }),
+    ],
+    [
+      "the web-signer didn't trust",
+      VerifyErrorCode.UNTRUSTED_ISSUER,
+      recordedFailure("signingCredential.untrusted"),
+    ],
+    [
+      "whose certificate the web-signer saw revoked",
+      VerifyErrorCode.UNTRUSTED_ISSUER,
+      recordedFailure("signingCredential.ocsp.revoked"),
+    ],
+  ])("rejects a capture %s", async (_, code, store) => {
+    const { result, burnWebUpload } = verifyWeb(store);
+    await expect(result).rejects.toMatchObject({ code });
+    expect(burnWebUpload).not.toHaveBeenCalled();
+  });
+
+  it("rejects a capture whose certificate is revoked, by its vendor or in the ledger", async () => {
+    const online = webStore();
+    online.validation_status = [{ code: "signingCredential.ocsp.revoked" }];
+    const byVendor = verifyWeb(webStore(), { online });
+    await expect(byVendor.result).rejects.toMatchObject({ category: "ocsp" });
+
+    const inLedger = verifyWeb(webStore({ stage1: {} }), {
+      rows: { [STAGE_1_SERIAL]: revoked, [STAGE_2_SERIAL]: webRow },
+    });
+    await expect(inLedger.result).rejects.toMatchObject({
+      code: VerifyErrorCode.KEY_REVOKED,
+      detail: expect.stringContaining("capture key"),
+    });
+    for (const { burnWebUpload } of [byVendor, inLedger]) expect(burnWebUpload).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, VerifyErrorCode, ManifestStoreShape, Record<string, typeof webRow>?]>([
+    ["no challenge", VerifyErrorCode.ATTESTATION_MISSING, webStore({}, null)],
+    ["a malformed challenge", VerifyErrorCode.ATTESTATION_MISSING, webStore({}, { challenge: 1 })],
+    ["a certificate the ledger doesn't have", VerifyErrorCode.KEY_NOT_FOUND, webStore(), {}],
+    ["a revoked certificate", VerifyErrorCode.KEY_REVOKED, webStore(), { [STAGE_2_SERIAL]: revoked }],
+    [
+      "a certificate recorded for a device",
+      VerifyErrorCode.ATTESTATION_INVALID,
+      webStore(),
+      { [STAGE_2_SERIAL]: { ...webRow, platform: "ios" } },
+    ],
+  ])("rejects an upload with %s", async (_, code, store, rows) => {
+    const { result, burnWebUpload } = verifyWeb(store, { rows });
+    await expect(result).rejects.toMatchObject({ code });
+    expect(burnWebUpload).not.toHaveBeenCalled();
+  });
+
+  it("rejects a device upload whose certificate is recorded as the web-signer's", async () => {
+    stubBothKeysWithPlatform("ios", "web");
+    await expect(
+      verifyRealReel(makeRealReelStore({}), "realreel", resolveSource),
+    ).rejects.toMatchObject({ code: VerifyErrorCode.ATTESTATION_INVALID });
   });
 });

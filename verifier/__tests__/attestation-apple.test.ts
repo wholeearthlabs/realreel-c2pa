@@ -443,8 +443,8 @@ describe("Apple cryptographic chain validation", () => {
 
   it("counter with top bit set decodes as positive uint32 (regression: signed Int32 cast)", async () => {
     // The counter is folded into the signature-verified authenticatorData,
-    // so verifyAppAttestAssertion still extracts + returns it even though it
-    // no longer gates the DB consume. Per-operand `>>> 0` inside a `|` chain
+    // so verifyAppAttestAssertion extracts + returns it, though it
+    // doesn't gate the DB consume. Per-operand `>>> 0` inside a `|` chain
     // is a foot-gun — JS bitwise OR re-casts both sides to Int32, undoing the
     // unsignedification. This case asserts the boundary stays a positive
     // bigint via the crypto-only return value.
@@ -500,7 +500,7 @@ describe("Apple cryptographic chain validation", () => {
   it("counter at the 2^31 boundary decodes positive (top bit set, second smallest case)", async () => {
     // Cover 0x80000000 specifically — the exact value that flips Int32
     // negative (-2147483648). Asserted via the crypto-only return value
-    // (the counter no longer reaches the DB consume — monotonicity dropped).
+    // (the counter doesn't reach the DB consume).
     const counter = 0x80000000; // 2_147_483_648
     const assertion = buildSignedAssertion({
       privateKey,

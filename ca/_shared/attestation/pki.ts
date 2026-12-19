@@ -653,14 +653,42 @@ const OID = {
 // extensions. A deploy missing its CPL record UUIDs fails closed
 // (resolveLeafProfile).
 
-/** Platform group for leaf issuance. Collapses the enrollment platforms
- * (`ios` / `android-strongbox` / `android-tee`) to the two CPL records. */
-export type LeafPlatform = "ios" | "android";
+/** Product a leaf is issued for, one per CPL record. Collapses the enrollment
+ * platforms (`ios` / `android-strongbox` / `android-tee`) to two; `web` is the
+ * web-signer, a server that never enrolls (ca/issuer/web_leaf.ts). */
+export type LeafPlatform = "ios" | "android" | "web";
 
 /** C2PA conformance-program assurance level (CP §3.2.3): AL2 requires the
  * full dynamic-evidence table and caps validity at 90 days; AL1 caps at
- * 366 days. RealReel issues iOS at AL1 and Android at AL2. */
+ * 366 days. RealReel issues iOS and web at AL1 and Android at AL2. */
 export type AssuranceLevel = "AL1" | "AL2";
+
+// Leaf validity. Short because TSA timestamping keeps a capture stamped
+// before its leaf expires verifiable past expiry, so a short leaf no longer
+// caps the offline-upload window. Buys rolling patch-currency (stale devices
+// age off) + a revocation TTL; healthy devices silently re-enroll ~30 days
+// before expiry via a non-destructive key rotation (the app's enrollment
+// client).
+//
+// Validity follows the assurance level the leaf's c2pa-al extension declares:
+// CP §7.1.2 caps AL2 at 90 days, AL1 at 366. Both come from assuranceLevelFor
+// so they cannot disagree.
+//
+// No verifier-side sync needed: the verifier's time gate reads each leaf's
+// actual issued_at/expires_at from the issued_certificates ledger
+// (checkLedgerTimeBounds in verifier/src/cert-validity.ts), so changing a
+// lifetime here propagates through the ledger rows automatically.
+export function leafValidityDays(assuranceLevel: AssuranceLevel): number {
+  return assuranceLevel === "AL2" ? 90 : 180;
+}
+
+// iOS is AL1 by policy (CP Apple-side CA validation guidance is still "under
+// development"), and so is the web-signer, a server with no platform
+// attestation. Android is AL2: validateAndroidAttestation enforces the full
+// CP Appendix A.3.1 evidence table and rejects anything short of it.
+export function assuranceLevelFor(platform: LeafPlatform): AssuranceLevel {
+  return platform === "android" ? "AL2" : "AL1";
+}
 
 // Per-leaf issuance parameters. Resolved from env once per request by
 // resolveLeafProfile and carried explicitly, so buildLeafCertificate stays a
@@ -681,6 +709,12 @@ export interface LeafProfile {
 const UUID_36 =
   /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
+const CPL_RECORD_ENV: Record<LeafPlatform, string> = {
+  ios: "LEAF_CPL_RECORD_UUID_IOS",
+  android: "LEAF_CPL_RECORD_UUID_ANDROID",
+  web: "LEAF_CPL_RECORD_UUID_WEB",
+};
+
 /**
  * Resolve the leaf profile from env. The CPL record UUID is per-platform (C2PA
  * issues one CPL record per registered product DN) and has NO default —
@@ -692,9 +726,7 @@ export function resolveLeafProfile(
   platform: LeafPlatform,
   assuranceLevel: AssuranceLevel,
 ): LeafProfile {
-  const uuidEnv = platform === "ios"
-    ? "LEAF_CPL_RECORD_UUID_IOS"
-    : "LEAF_CPL_RECORD_UUID_ANDROID";
+  const uuidEnv = CPL_RECORD_ENV[platform];
   const cplRecordUuid = Deno.env.get(uuidEnv) ?? "";
   if (!UUID_36.test(cplRecordUuid)) {
     throw new AttestationError(
@@ -713,6 +745,12 @@ export function resolveLeafProfile(
   };
 }
 
+const LEAF_COMMON_NAME: Record<LeafPlatform, { env: string; name: string }> = {
+  ios: { env: "LEAF_SUBJECT_CN_IOS", name: "RealReel iOS" },
+  android: { env: "LEAF_SUBJECT_CN_ANDROID", name: "RealReel Android" },
+  web: { env: "LEAF_SUBJECT_CN_WEB", name: "RealReel Web" },
+};
+
 // ===== PER-APP SWAP-POINT: leaf-certificate subject DN =====
 //
 // Fixed subject DN written into every issued leaf. A fork should set its own
@@ -723,7 +761,7 @@ export function resolveLeafProfile(
 //
 // The DN must byte-match the DN registered in the C2PA CPL record:
 //   LEAF_SUBJECT_COUNTRY_V2, LEAF_SUBJECT_ORG_V2,
-//   LEAF_SUBJECT_CN_IOS / LEAF_SUBJECT_CN_ANDROID  (no OU)
+//   LEAF_SUBJECT_CN_IOS / LEAF_SUBJECT_CN_ANDROID / LEAF_SUBJECT_CN_WEB  (no OU)
 // The _V2 suffix is deliberate: the unsuffixed names belonged to the retired
 // legacy DN, and reusing them would let a stale override change the DN.
 // A fork MUST set its own DN vars AND the AIA URLs (LEAF_AIA_OCSP_URL,
@@ -733,9 +771,9 @@ export function resolveLeafProfile(
 // User identity is never embedded — the (user_id, public_key) binding
 // lives in user_signing_keys — so any externally-published cert stays
 // privacy-respecting. c2pa-rs surfaces this subject's O as
-// `signature_info.issuer`, and the verifier's trust-list `issuerMatch` must
-// equal it exactly, so a fork that changes LEAF_SUBJECT_ORG_V2 must update the
-// trust-list metadata too.
+// `signature_info.issuer` and its CN as `common_name`. The trust list
+// (trust-core's TRUSTED_ISSUERS) must equal both exactly, so a deployment that
+// changes any of them must update the trust list too.
 //
 // pkijs's `RelativeDistinguishedNames.toSchema()` serializes the entire
 // `typesAndValues` array into a SINGLE multi-valued RDN (one SET containing
@@ -754,6 +792,7 @@ function realReelLeafSubject(
   //
   // Exactly C, O, and a per-platform CN: CP §7.1.2 requires C/O/CN and the DN
   // must byte-match the CPL record, so no OU.
+  const commonName = LEAF_COMMON_NAME[platform];
   const attrs: ReadonlyArray<{
     type: string;
     value: string;
@@ -771,9 +810,7 @@ function realReelLeafSubject(
     },
     {
       type: OID.commonName,
-      value: platform === "ios"
-        ? (Deno.env.get("LEAF_SUBJECT_CN_IOS") ?? "RealReel iOS")
-        : (Deno.env.get("LEAF_SUBJECT_CN_ANDROID") ?? "RealReel Android"),
+      value: Deno.env.get(commonName.env) ?? commonName.name,
       stringClass: asn1js.Utf8String,
     },
   ];
@@ -812,7 +849,7 @@ function realReelLeafSubject(
 export interface LeafTemplate {
   csr: pkijs.CertificationRequest;
   intermediate: pkijs.Certificate;
-  validityDays: number; // see register-signing-key leafValidityDays()
+  validityDays: number; // see leafValidityDays()
   serialNumber: Uint8Array; // typically 20 random bytes
   // Selects the per-platform DN and fills the CP §7.1.2 extensions.
   profile: LeafProfile;
@@ -921,10 +958,8 @@ export async function buildLeafCertificate(
 
   // keyUsage, critical. BIT STRING bits are MSB-first: digitalSignature is
   // bit 0, nonRepudiation bit 1. Both set (0b11000000 = 0xC0, 6 unused
-  // bits) — CP §7.1.2 requires digitalSignature + nonRepudiation, and current
-  // c2pa-rs accepts the pair (re-tested 2026-07-27 against c2patool 0.26.60;
-  // an earlier rejection blamed on c2pa-rs was a KU unusedBits encoding bug
-  // on our side).
+  // bits) — CP §7.1.2 requires digitalSignature + nonRepudiation, and c2pa-rs
+  // accepts the pair.
   const kuBytes = new Uint8Array([0xc0]);
   cert.extensions.push(
     new pkijs.Extension({

@@ -57,7 +57,7 @@ export async function fixturesReady(names: string[]): Promise<boolean> {
 
 const trustConfig = await loadTrustConfig(resolve(import.meta.dirname, "../../trust-sources.yaml"));
 
-const bundle = (pems: string[]): string => pems.map((p) => p.trim()).join("\n") + (pems.length ? "\n" : "");
+const bundle = (pems: string[]): string => [...new Set(pems.map((p) => p.trim()))].join("\n") + (pems.length ? "\n" : "");
 
 export const TRUST_LISTS = {
   /** Every claim-signing anchor in trust-sources.yaml (RealReel, Pixel, ProofMode). */
@@ -85,7 +85,7 @@ const ajv = new Ajv2020({ strict: false, allErrors: true });
 addFormatsCjs.default(ajv);
 const validateSchema = ajv.compile(schema);
 
-// c2pa-rs 0.91 emits two per-manifest booleans from the crJSON schema after
+// c2pa-rs emits two per-manifest booleans from the crJSON schema after
 // 2.4 (c2pa-rs #2185), whose manifest object is closed. Only these two are
 // excused; see CRJSON_HARNESS.md "Known crJSON deviations".
 const NEXT_SCHEMA_MANIFEST_FIELDS = new Set(["isUpdateManifest", "isCompressedManifest"]);

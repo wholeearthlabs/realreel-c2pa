@@ -56,6 +56,8 @@ with `c2patool`.
 | [`trust-core/`](./trust-core) | Trust list, action policies, and C2PA manifest shapes — pure TypeScript, shared by app + verifier. | npm · [`@realreel/c2pa-trust-core`](https://www.npmjs.com/package/@realreel/c2pa-trust-core) |
 | [`native/`](./native)         | Hardware-backed capture signing: an Expo module (Swift / Kotlin) with a TypeScript bridge.      | npm · [`@realreel/photo-attest`](https://www.npmjs.com/package/@realreel/photo-attest)       |
 | [`verifier/`](./verifier)     | C2PA verification service: chain validation, revocation, attestation, TSA checks.               | Container (Node) · Cloud Run                                                                 |
+| [`web-signer/`](./web-signer) | Signs uploads made from the RealReel website, with the app's checks and edits.                  | Node service · not deployed yet                                                              |
+| [`transcoder/`](./transcoder) | Trims, turns and encodes the web-signer's videos, and draws the watermark on shared copies, away from the signing key. | Node service · not deployed yet                                                              |
 | [`ca/`](./ca)                 | Enrollment CA: the certificate issuer, plus the attestation-challenge and revocation functions. | Container (Deno) · Cloud Run; Supabase Edge Functions (Deno)                                 |
 | [`pki/`](./pki)               | Publishes the CA root and intermediate at `pki.realreel.xyz`.                                   | Cloudflare Worker                                                                            |
 | [`ocsp/`](./ocsp)             | RFC 6960 OCSP at `ocsp.realreel.xyz`, the single AIA host.                                      | Cloudflare Worker                                                                            |
@@ -74,7 +76,7 @@ LFS, so install it **before** cloning (or run `git lfs pull` after).
 ```bash
 git clone https://github.com/wholeearthlabs/realreel-c2pa.git && cd realreel-c2pa
 npm install     # installs + links the npm workspaces
-npm test        # every suite: trust-core, verifier, ca, pki, ocsp, ocsp-leaf, native bridge
+npm test        # every suite: trust-core, verifier, web-signer, ca, pki, ocsp, ocsp-leaf, native bridge
 npm run demo    # verify a real RealReel photo end-to-end — no services needed
 ```
 
@@ -83,6 +85,7 @@ Per workspace:
 ```bash
 npm run test:trust-core     # vitest
 npm run test:verifier       # vitest (tsc: npm run typecheck:verifier)
+npm run test:web-signer     # tsc, then vitest
 npm run test:native         # vitest — the native TS bridge
 npm run test:ca             # deno test — likewise test:pki, test:ocsp, test:ocsp-leaf
 npm run lint                # deno lint + fmt, then eslint, across every workspace

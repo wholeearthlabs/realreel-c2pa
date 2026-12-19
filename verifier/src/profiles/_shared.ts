@@ -11,6 +11,7 @@ import {
   isTimestampUpdateManifest,
   requireFreshCapture,
   resolveParentOfIngredient,
+  type ValidationResultsBucketsShape,
 } from "@realreel/c2pa-trust-core";
 import { VerifyError, VerifyErrorCode } from "../errors.js";
 import type { ManifestShape, ManifestStoreShape } from "../c2pa-shape.js";
@@ -26,11 +27,6 @@ export {
 
 const OCSP_CODE_PREFIX = "signingCredential.ocsp.";
 const OCSP_NOT_REVOKED = "signingCredential.ocsp.notRevoked";
-// The `url` c2pa-rs gives the entries it logs while checking a fetched
-// response. A stapled response files its notRevoked under the signature URI.
-const OCSP_FETCHED_RESPONSE_URL = "OCSP_RESPONSE";
-const isFetchedNotRevoked = (e: { code: string; url?: string | null }): boolean =>
-  e.code === OCSP_NOT_REVOKED && e.url === OCSP_FETCHED_RESPONSE_URL;
 
 const JUMBF_MANIFEST_PREFIX = "self#jumbf=/c2pa/";
 
@@ -46,8 +42,8 @@ const JUMBF_MANIFEST_PREFIX = "self#jumbf=/c2pa/";
  *                                   is another camera's certificate)
  *   - signingCredential.expired   → CERT_EXPIRED, also when the first entry is
  *                                   untrusted for the same signature: c2pa-rs
- *                                   0.91 checks the chain's validity in its
- *                                   trust check, which it logs first. When the
+ *                                   checks the chain's validity in its trust
+ *                                   check, which it logs first. When the
  *                                   expired signature's url names a manifest
  *                                   other than `activeManifestLabel` (this
  *                                   upload's own), the detail starts with
@@ -170,14 +166,23 @@ export function enforceFreshCaptureStage1(manifest: ManifestShape): void {
   }
 }
 
+/** C2PA 2.x claims are version 2, which every accepted camera and signer
+ * writes. Fails closed on a manifest that gives no version. */
+export function enforceClaimVersion(store: ManifestStoreShape): void {
+  for (const { claim_version } of Object.values(store.manifests ?? {})) {
+    if (typeof claim_version === "number" && claim_version >= 2) continue;
+    throw new VerifyError(
+      VerifyErrorCode.UNTRUSTED_ISSUER,
+      `claim version ${claim_version ?? "(missing)"} is not supported`,
+    );
+  }
+}
+
 /**
  * Resolve the Stage-1 CAPTURE's trust source and require a capture-capable
  * role. This makes `wrap_parent_only` an enforced profile: without it, any
  * cert chaining to ANY pooled anchor — including the general-purpose TSA
  * roots (see trust/types.ts) — would qualify as a "trusted camera" parent.
- *
- * Interposed timestamp Update Manifests get their own, stricter check
- * (RealReel sources only): see enforceUpdateManifestSigner.
  */
 export function enforceParentTrustSource(
   capture: ManifestShape,
@@ -212,46 +217,69 @@ export function enforceParentTrustSource(
 
 /**
  * Require the responder's `notRevoked` answer for the capture when its
- * source declares OCSP responders. `store` is the read that ran with OCSP
- * fetch on. c2pa-rs files an ingredient's revocation codes under the ingredient
- * assertion that references it (`validation_results.ingredientDeltas[]`,
- * keyed by assertion URI), so the capture's rows are found by URI rather
- * than by position, and the active manifest's own OCSP codes are never
- * consulted. Only a fetched answer counts: `notRevoked` in the `success`
- * bucket with the fetch's `url`. A response stapled into the COSE unprotected
- * header — writable by whoever assembles the upload, and it suppresses the
- * fetch — also files `notRevoked` as `success` since c2pa-rs 0.91, but under
- * the signature URI. A missing answer is VERIFIER_UNAVAILABLE, retryable; a
- * `revoked` answer is already rejected by classifyStrictValidationStatus.
+ * source declares OCSP responders. `online` is the read that ran with OCSP
+ * fetch on, `offline` the earlier read of the same bytes without it. c2pa-rs
+ * files an ingredient's revocation codes under the ingredient assertion that
+ * references it (`validation_results.ingredientDeltas[]`, keyed by assertion
+ * URI), so the capture's rows are found by URI rather than by position, and the
+ * active manifest's own OCSP codes are never consulted. Only a fetched answer
+ * counts. The file can carry its own, such as a response stapled into the COSE
+ * unprotected header, which whoever assembles the upload can write and which
+ * suppresses the fetch. c2pa-rs reports both alike, but one the file carries is
+ * already in the offline read. A missing answer is VERIFIER_UNAVAILABLE,
+ * retryable; a `revoked` answer is already rejected by
+ * classifyStrictValidationStatus.
  */
 export function enforceParentRevocationStatus(
-  store: ManifestStoreShape,
+  offline: ManifestStoreShape,
+  online: ManifestStoreShape,
   capture: ManifestShape,
   source: ResolvedTrustSource,
 ): void {
+  const uris = captureIngredientAssertionUris(online, capture);
+  const reports = (store: ManifestStoreShape) =>
+    (store.validation_results?.ingredientDeltas ?? [])
+      .filter(
+        (d) =>
+          typeof d.ingredientAssertionURI === "string" &&
+          uris.has(d.ingredientAssertionURI),
+      )
+      .map((d) => d.validationDeltas ?? {});
+  requireFetchedNotRevoked(reports(offline), reports(online), source);
+}
+
+/** enforceParentRevocationStatus for a file whose active manifest IS the
+ * capture: with no ingredient referencing it, c2pa-rs files its OCSP codes
+ * under the active manifest. */
+export function enforceOriginalRevocationStatus(
+  offline: ManifestStoreShape,
+  online: ManifestStoreShape,
+  source: ResolvedTrustSource,
+): void {
+  const reports = (store: ManifestStoreShape) => [store.validation_results?.activeManifest ?? {}];
+  requireFetchedNotRevoked(reports(offline), reports(online), source);
+}
+
+function requireFetchedNotRevoked(
+  offline: ValidationResultsBucketsShape[],
+  online: ValidationResultsBucketsShape[],
+  source: ResolvedTrustSource,
+): void {
   if (!source.revocation) return;
-  const uris = captureIngredientAssertionUris(store, capture);
-  const deltas = (store.validation_results?.ingredientDeltas ?? []).filter(
-    (d) =>
-      typeof d.ingredientAssertionURI === "string" &&
-      uris.has(d.ingredientAssertionURI),
+  const answered = (reports: ValidationResultsBucketsShape[]) =>
+    reports.some((r) => (r.success ?? []).some((e) => e.code === OCSP_NOT_REVOKED));
+  const inFile = answered(offline);
+  if (answered(online) && !inFile) return;
+  const seen = online.flatMap((r) =>
+    (["success", "informational", "failure"] as const).flatMap((bucket) =>
+      (r[bucket] ?? [])
+        .filter((e) => typeof e.code === "string" && e.code.startsWith(OCSP_CODE_PREFIX))
+        .map((e) => `${bucket}:${e.code}`),
+    ),
   );
-  const seen: string[] = [];
-  for (const delta of deltas) {
-    const buckets = delta.validationDeltas ?? {};
-    if ((buckets.success ?? []).some(isFetchedNotRevoked)) return;
-    for (const bucket of ["success", "informational", "failure"] as const) {
-      for (const e of buckets[bucket] ?? []) {
-        if (typeof e.code === "string" && e.code.startsWith(OCSP_CODE_PREFIX)) {
-          const unfetched = e.code === OCSP_NOT_REVOKED && !isFetchedNotRevoked(e);
-          seen.push(`${bucket}:${e.code}${unfetched ? " (not fetched)" : ""}`);
-        }
-      }
-    }
-  }
   throw new VerifyError(
     VerifyErrorCode.VERIFIER_UNAVAILABLE,
-    `stage 1 revocation status not confirmed by the '${source.id}' OCSP responder (OCSP codes seen: ${seen.length ? seen.join(", ") : "none"})`,
+    `stage 1 revocation status not confirmed by the '${source.id}' OCSP responder (${inFile ? "the file carries its own answer; " : ""}OCSP codes seen: ${seen.length ? seen.join(", ") : "none"})`,
     { category: "ocsp" },
   );
 }
@@ -318,74 +346,36 @@ export function enforceRecordedIngredientResults(
   );
 }
 
-// Interposed timestamp Update Manifest walk-through.
+// Interposed timestamp Update Manifests.
 //
-// An offline capture that's later timestamped (the app's offline-timestamp drain) gets an Update
-// Manifest interposed between it and the eventual Stage-2 upload: the chain
-// becomes Stage-2 → Update → Stage-1. The Update Manifest carries a
-// `c2pa.time-stamp` assertion over the Stage-1 signature, signed by the
-// device's own hardware key (c2pa-rs's auto_timestamp_assertion produces it —
-// see "Trusted timestamps and offline verifiability" in
-// TRUST_ARCHITECTURE.md). Without the walk below, enforceFreshCaptureStage1
-// would see the Update Manifest as "Stage 1", find its parentOf ingredient, and
-// reject — i.e. every once-offline upload would fail. So we walk PAST any
-// interposed Update Manifest(s) to the real capture, on which the Stage-1 gates
-// then run.
+// The app timestamps an offline capture once it is back online, by putting an
+// Update Manifest between it and the eventual upload. The Stage 1 gates are
+// about the capture, so this steps past any Update Manifest to it.
 //
-// Security: the interposition can only ADD a timestamp, never an edit. Each
-// Update Manifest is gated to carry NO editorial action and exactly one
-// parentOf ingredient, and must be signed under a RealReel source: it carries
-// the capture's recorded report, which the parent gates read, so only the
-// draining app may write it. The capture beneath still faces the full
-// fresh-capture + action-allowlist + revocation-denylist gates. Revocation is
-// covered without a separate lookup here: the TSA queue is device-local, so
-// the draining key IS the capturing key that the Stage-1 denylist already
-// checks. If a future
-// design ever let a queue entry drain on a DIFFERENT device than it was
-// captured on, add a denylist lookup on each interposed Update Manifest's
-// cert_serial here.
+// isTimestampUpdateManifest decides what may be stepped past: a manifest that
+// adds nothing but a timestamp, signed by a phone. It carries the capture's
+// recorded report, which the parent gates read, so nobody else may write one.
+// Anything it doesn't match is judged as the capture and refused for having an
+// ingredient. There is no revocation lookup for the Update Manifest's key,
+// because the queue is local to the device: it is the capturing key, which the
+// Stage 1 denylist checks.
 //
-// ⚠️ TRUST OF THE TIMESTAMP ITSELF — NOT enforced here. This walk triggers on
-// STRUCTURE only (presence of a `c2pa.time-stamp` assertion + ≥1 ingredient).
-// It does NOT verify the token cryptographically or check it chains to a
-// trusted TSA. That is safe today because the walk merely relocates the Stage-1
-// gates onto the real capture (which still must pass everything), so a forged
-// timestamp buys an attacker nothing. It becomes LOAD-BEARING the moment the
-// verifier consumes a Stage-1 timestamp to accept an expired-leaf capture
-// as-of-TSA-time: such a path MUST first require the interposed manifest's
-// timestamp to be c2pa-rs-validated + trusted (the `timeStamp.trusted` state,
-// today only surfaced for the active manifest) before granting any cert-expiry
-// bypass — otherwise a forged assertion would confer an undeserved bypass.
+// The timestamp itself isn't judged here. c2pa-rs uses one from a
+// `c2pa.time-stamp` assertion, in an Update Manifest or an upload, only when its
+// token covers the named manifest's signature and its authority is trusted, and
+// then judges that manifest's certificate as of the stamp. That is what lets an
+// upload outlive the camera's certificate; capture-timestamp.test.ts pins it.
 
-/** An interposed Update Manifest may carry only `c2pa.opened` — which c2pa-rs
- *  auto-injects when it incorporates the Stage-1 parent from the source asset.
- *  `c2pa.opened` is "opened the parent," NOT an editorial transform — every
- *  editorial action (Stage-2-allowlisted or not) stays disallowed, so the
- *  interposition still can't smuggle an edit. */
-const UPDATE_MANIFEST_ALLOWED_ACTIONS: ReadonlySet<string> = new Set([
-  "c2pa.opened",
-]);
-
-/** Defensive cap on interposed Update Manifests — normally exactly one, but a
- *  re-stamp could add more. Bounds a crafted deep/cyclic chain. */
+/** Normally exactly one. Bounds a crafted deep or cyclic chain. */
 const MAX_UPDATE_MANIFEST_DEPTH = 4;
 
-/**
- * Walk from Stage-2's immediate parent past any interposed timestamp Update
- * Manifest(s) and return the real capture manifest (on which the caller runs
- * the Stage-1 gates). When the immediate parent is already a fresh capture
- * (today's common, never-offline path), returns it unchanged.
- *
- * Throws VerifyError if an Update Manifest carries a disallowed action, isn't
- * signed under a RealReel source, its parent ingredient is malformed/dangling,
- * or the chain exceeds MAX_UPDATE_MANIFEST_DEPTH.
- */
+/** The capture beneath `from`, which is often the capture itself. Throws
+ * VerifyError on a missing parent or a chain deeper than the cap. */
 export function resolveCaptureThroughUpdateManifests(
   store: ManifestStoreShape,
-  immediateParent: ManifestShape,
-  resolveTrustSource: TrustSourceResolver,
+  from: ManifestShape,
 ): ManifestShape {
-  let current = immediateParent;
+  let current = from;
   let depth = 0;
   while (isTimestampUpdateManifest(current)) {
     if (++depth > MAX_UPDATE_MANIFEST_DEPTH) {
@@ -394,59 +384,14 @@ export function resolveCaptureThroughUpdateManifests(
         `interposed timestamp Update Manifest chain exceeds depth ${MAX_UPDATE_MANIFEST_DEPTH}`,
       );
     }
-    enforceUpdateManifestActions(current);
-    enforceUpdateManifestSigner(current, resolveTrustSource);
-    current = enforceUpdateManifestParent(store, current);
+    const parent = resolveParentOfIngredient(store, current);
+    if (!parent.ok) {
+      throw new VerifyError(
+        VerifyErrorCode.MANIFEST_MALFORMED,
+        "interposed timestamp Update Manifest's parent ingredient references a missing manifest",
+      );
+    }
+    current = parent.parent;
   }
   return current;
-}
-
-function enforceUpdateManifestSigner(
-  updateManifest: ManifestShape,
-  resolveTrustSource: TrustSourceResolver,
-): void {
-  const issuer = updateManifest.signature_info?.issuer;
-  const source =
-    typeof issuer === "string"
-      ? resolveTrustSource(issuer, updateManifest.signature_info?.common_name)
-      : null;
-  if (source?.profile !== "realreel") {
-    throw new VerifyError(
-      VerifyErrorCode.UNTRUSTED_ISSUER,
-      "interposed timestamp Update Manifest is not signed under a RealReel trust source",
-    );
-  }
-}
-
-/** The Update Manifest's lone parentOf ingredient. Mirrors enforceStage2Parent's
- *  failure mapping (dangling → MANIFEST_MALFORMED, else SIGNATURE_INVALID). */
-function enforceUpdateManifestParent(
-  store: ManifestStoreShape,
-  updateManifest: ManifestShape,
-): ManifestShape {
-  const result = resolveParentOfIngredient(store, updateManifest);
-  if (result.ok) return result.parent;
-  if (result.reason === "dangling_parent_ref") {
-    throw new VerifyError(
-      VerifyErrorCode.MANIFEST_MALFORMED,
-      "interposed timestamp Update Manifest's parent ingredient references a missing manifest",
-    );
-  }
-  throw new VerifyError(
-    VerifyErrorCode.SIGNATURE_INVALID,
-    `interposed timestamp Update Manifest ${result.detail}`,
-  );
-}
-
-function enforceUpdateManifestActions(updateManifest: ManifestShape): void {
-  const violation = findDisallowedActions(
-    updateManifest,
-    UPDATE_MANIFEST_ALLOWED_ACTIONS,
-  );
-  if (violation) {
-    throw new VerifyError(
-      VerifyErrorCode.SIGNATURE_INVALID,
-      `interposed timestamp Update Manifest contains disallowed action(s): ${violation.disallowed.join(", ")}`,
-    );
-  }
 }

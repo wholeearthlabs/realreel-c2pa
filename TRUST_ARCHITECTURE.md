@@ -144,6 +144,12 @@ Only RealReel-signed active manifests are accepted (**force-wrap**): a raw
 foreign-issuer upload is rejected. Trusted third-party captures are validated as
 wrapped Stage 1 *parents* against their own trust anchor.
 
+A browser has no hardware-backed key, so an upload made on the website is
+signed by a RealReel server, the [web-signer](./web-signer), under its own
+certificate name. That certificate can sign uploads but never a capture. The
+verifier applies every check above except the device attestation; in its place,
+the signed challenge must have been issued to the user who is posting.
+
 Before any of that, generative-AI provenance is refused outright: if the active
 manifest, or any manifest it references through an ingredient, declares an action
 whose IPTC `digitalSourceType` is `trainedAlgorithmicMedia` (a model produced
@@ -160,9 +166,10 @@ A signature says *who* signed, not *when*. RealReel anchors the "when" with
 RFC 3161 trusted timestamps so a capture stays verifiable after its signing
 certificate has expired — the same long-term-validation idea as PAdES-LTA /
 CAdES-LTA and Pixel's on-device hardware timestamp. Online captures are stamped
-inline; offline captures are queued and stamped on next connectivity. The
-verifier validates each signing certificate **as of** its trusted timestamp,
-rather than only at upload time.
+inline; offline captures are queued and stamped on next connectivity, or by the
+upload when they are posted from the website before that. The verifier validates
+each signing certificate **as of** its trusted timestamp, rather than only at
+upload time.
 
 ## Verify a RealReel photo yourself
 
@@ -181,11 +188,9 @@ c2patool path/to/realreel-photo.jpg trust \
 A RealReel file carries two stacked manifests — a Stage 1 capture manifest (the
 `parentOf` ingredient) and a Stage 2 upload manifest (the active one). A trusted
 verify prints `validation_state: Trusted` for both. The RealReel C2PA root is on
-the public C2PA Trust List. Photos signed before the conformant-CA cutover chain
-to a legacy root that RealReel no longer trusts; it stays in this
-repository's history
-([`realreel-legacy/root.pem`](https://github.com/wholeearthlabs/realreel-c2pa/blob/2db2bae257a2903d91c930ee747feb3200d40a7c/verifier/trust-sources/realreel-legacy/root.pem))
-for inspecting them.
+the public C2PA Trust List. The earliest photos chain to another root, which
+RealReel doesn't trust
+([`realreel-legacy/root.pem`](https://github.com/wholeearthlabs/realreel-c2pa/blob/2db2bae257a2903d91c930ee747feb3200d40a7c/verifier/trust-sources/realreel-legacy/root.pem)).
 
 ## Multi-source trust
 
@@ -253,8 +258,7 @@ Stage 2 records the resize / compress / rotate applied at upload.
   app-integrity attestation is the honesty of that record plus the declared
   action list — a genuine build records truthfully; a forged record needs a
   forged build, which cannot mint a valid attestation envelope. Wrapping a
-  Pixel video needs a c2pa-rs 0.91+ signer (photo-attest >= 0.8.0): older
-  engines record a false bmff mismatch for it, which the gate rejects.
+  Pixel video needs photo-attest 0.8.0 or later.
 - **Platform asymmetry.** Android upload integrity uses a hardware-backed device
   verdict (STRONG); iOS attests app-binary integrity but has no equivalent
   device-state verdict.

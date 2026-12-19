@@ -32,8 +32,8 @@ build-time constants.
 | Play Integrity package + project (verifier) | verifier config | env `PLAY_INTEGRITY_PACKAGE_NAME`, `PLAY_INTEGRITY_CLOUD_PROJECT_NUMBER` |
 | Play Integrity project (native) | `native/android/.../PhotoAttestModule.kt` (`CLOUD_PROJECT_NUMBER`) | edit the constant (native build-time) |
 | CSR subject DN (native) | `native/{android,ios}/...` constants | edit the constants — but note the CA overwrites the leaf subject at issuance, so these never reach a published cert |
-| Leaf cert subject DN | `ca/_shared/attestation/pki.ts` | env `LEAF_SUBJECT_COUNTRY_V2` / `LEAF_SUBJECT_ORG_V2` / `LEAF_SUBJECT_CN_IOS` / `LEAF_SUBJECT_CN_ANDROID` — must byte-match your CPL record's DN (no OU) |
-| Leaf CPL record + AIA | `ca/_shared/attestation/pki.ts` | env `LEAF_CPL_RECORD_UUID_IOS` / `LEAF_CPL_RECORD_UUID_ANDROID` (required — issuance fails closed without them), `LEAF_AIA_OCSP_URL`, `LEAF_AIA_CA_ISSUERS_URL` (set your own — the defaults point at RealReel's hosts) |
+| Leaf cert subject DN | `ca/_shared/attestation/pki.ts` | env `LEAF_SUBJECT_COUNTRY_V2` / `LEAF_SUBJECT_ORG_V2` / `LEAF_SUBJECT_CN_IOS` / `LEAF_SUBJECT_CN_ANDROID` / `LEAF_SUBJECT_CN_WEB` — must byte-match your CPL record's DN (no OU) |
+| Leaf CPL record + AIA | `ca/_shared/attestation/pki.ts` | env `LEAF_CPL_RECORD_UUID_IOS` / `LEAF_CPL_RECORD_UUID_ANDROID` (required — issuance fails closed without them) / `LEAF_CPL_RECORD_UUID_WEB` (with a web-signer), `LEAF_AIA_OCSP_URL`, `LEAF_AIA_CA_ISSUERS_URL` (set your own — the defaults point at RealReel's hosts) |
 | Asset-storage SSRF allowlist | verifier config | env `ASSET_STORAGE_HOST_REGEX`, `ASSET_STORAGE_HOST_ALLOWLIST` |
 
 ## The big-ticket changes (beyond config)
@@ -45,14 +45,15 @@ Three things aren't a config flip — they're the heart of what makes this
    (the `root_cert` paths in `verifier/trust-sources.yaml`) with your CA's root, run your own issuing hierarchy (the `register-signing-key` function
    signs leaves via a Cloud KMS HSM key), and update
    `trust-core/src/trust-list/trusted-issuers.ts` + `verifier/trust-sources.yaml`.
-   **Note:** the verifier matches trust on the *issuer* DN (your CA's subject),
-   not the leaf subject — so rebranding means re-issuing your CA hierarchy, not
-   just changing the leaf-DN env vars above.
+   **Note:** the verifier checks the chain against your root, then matches the
+   leaf subject's organization and common name to a `trusted-issuers.ts` entry,
+   so that entry and the leaf-DN env vars above must agree.
 2. **Your assertion namespace.** RealReel emits `org.realreel.capture` /
-   `org.realreel.app_attest` / `org.realreel.play_integrity`. Rename to your own
+   `org.realreel.app_attest` / `org.realreel.play_integrity` /
+   `org.realreel.web_upload`. Rename to your own
    namespace on both the signing (`native/`) and verifying (`verifier/`) sides.
-3. **Your datastore.** The verifier abstracts its two stateful dependencies —
-   revocation lookup and single-use nonce burn — behind the `VerifierDatastore`
+3. **Your datastore.** The verifier abstracts its stateful dependencies —
+   revocation lookup and single-use challenge burns — behind the `VerifierDatastore`
    port (`verifier/src/ports.ts`). Implement that interface over your own store
    and pass it to `verify()`; the default is a Postgres adapter
    (`verifier/src/db.ts`).

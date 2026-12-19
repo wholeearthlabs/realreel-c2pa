@@ -19,6 +19,8 @@
 //   - trust-list/ Curated allowlist of trusted camera/PEM issuers (RealReel,
 //                Pixel, etc.). Adding a new entry here is the only change
 //                required to extend trust to a new device line.
+//   - upload/    What every uploader shares: the preflight gate, the location
+//                rules, and how edits and dropped metadata are declared.
 //
 // The trust list, action allowlists, and structural rules are intentionally
 // readable + auditable: anyone can inspect what RealReel considers a trusted
@@ -33,3 +35,4 @@ export * from "./shapes/index.js";
 export * from "./errors/index.js";
 export * from "./policies/index.js";
 export * from "./trust-list/index.js";
+export * from "./upload/index.js";

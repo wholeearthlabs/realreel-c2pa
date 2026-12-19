@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   node:
+    # A required check on main, by this name.
     name: trust-core + verifier (Node)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -26,13 +27,13 @@ jobs:
         with:
           node-version: '24'
 
-      # Installs all npm workspaces (trust-core, verifier, native) from the
-      # root lockfile and links @realreel/c2pa-trust-core into the verifier.
+      # Installs all npm workspaces (trust-core, verifier, web-signer, transcoder,
+      # native) from the root lockfile and links @realreel/c2pa-trust-core into the verifier.
       - name: Install dependencies
         run: npm ci
 
       # Type-aware ESLint. Small rule set by necessity — see eslint.config.mjs.
-      - name: trust-core + verifier — eslint
+      - name: trust-core + verifier + web-signer + transcoder — eslint
         run: npm run lint:ts
 
       # The two emit configs exclude __tests__/ so it never reaches dist/ —
@@ -46,8 +47,8 @@ jobs:
         run: npm test --workspace trust-core
 
       # Packs the tarball and asserts it is genuinely dual-format (CJS loads via
-      # require + ESM via import + exports.require wired). Makes an ESM-only
-      # regression — which broke jest consumers in 0.1.0 — impossible to publish.
+      # require + ESM via import + exports.require wired). An ESM-only
+      # package breaks jest consumers.
       - name: trust-core — dual-format publish guard
         run: npm run verify:dual-format --workspace trust-core
 
@@ -65,12 +66,17 @@ jobs:
         run: npx tsc -p tsconfig.test.json --noEmit
         working-directory: verifier
 
-      # ffprobe (from ffmpeg) is a hard dependency of the verifier: it
+      # The transcoder runs ffmpeg, and ffprobe is a hard dependency of the verifier: it
       # byte-probes the technical metadata of video uploads (see
       # src/derive-metadata.ts), and derive-metadata.test.ts probes a real MP4
-      # fixture. ubuntu-latest doesn't ship ffmpeg by default.
-      - name: Install ffmpeg (ffprobe)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      # fixture. ubuntu-latest doesn't ship ffmpeg by default. The transcoder
+      # also draws watermarks with ImageMagick and libjpeg-turbo's tools, and
+      # its tests stand a system font in for the watermark's.
+      - name: Install ffmpeg, ImageMagick and libjpeg-turbo
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg imagemagick libjpeg-turbo-progs fontconfig fonts-dejavu-core
 
       # The crJSON conformance harness (verifier/src/harness/, tests in
       # verifier/__tests__/harness/) drives c2patool under libfaketime. Pin +
@@ -79,8 +85,8 @@ jobs:
       # missing" from a skip into a failure.
       - name: Install faketime + c2patool (crJSON harness)
         env:
-          C2PATOOL_VERSION: 0.28.2
-          C2PATOOL_SHA256: ff9f05d0f985a77995ec18956671f331d619c804e033c9929972a8d4f479e93a
+          C2PATOOL_VERSION: 0.29.1
+          C2PATOOL_SHA256: 04f801bf0213ea0bc687a75eecf25ee91ba82d8a1e1cd54b6cfedb8fbfcb5ed3
         run: |
           sudo apt-get install -y --no-install-recommends faketime
           curl -fsSL -o /tmp/c2patool.tar.gz \
@@ -96,6 +102,13 @@ jobs:
         run: npm test --workspace verifier
         env:
           CRJSON_HARNESS_REQUIRED: "1"
+
+      - name: transcoder — tsc + vitest
+        run: npm run test:transcoder
+
+      # Builds the verifier and the transcoder first: web-signer uses both.
+      - name: web-signer — tsc + vitest
+        run: npm run test:web-signer
 
   ca:
     name: ca edge functions (Deno)

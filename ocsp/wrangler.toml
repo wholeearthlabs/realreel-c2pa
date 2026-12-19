@@ -20,9 +20,8 @@ kv_namespaces = [
   { binding = "OCSP_RESPONSES", id = "544330752c3d4641a96ba2192cc2e9ab" }
 ]
 
-# Set at the cutover deploy to the ocsp-leaf Cloud Run URL; leaf-status
-# requests (CertID issuer = the ICA) are relayed there. Until then they
-# answer `unauthorized`.
+# The ocsp-leaf Cloud Run URL. Leaf-status requests (CertID issuer = the ICA)
+# are relayed there.
 [vars]
 LEAF_RESPONDER_ORIGIN = "https://realreel-ocsp-leaf-367547524247.us-central1.run.app"
 

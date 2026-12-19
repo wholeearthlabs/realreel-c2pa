@@ -37,7 +37,7 @@ import type {
  * which surface TSA chain-trust at the top level (NOT nested
  * per-manifest):
  *   - success contains `timeStamp.trusted` when the TSA chain validates
- *     against `trustAnchorsBundle`.
+ *     against `tsaAnchorsPem`.
  *   - informational contains `timeStamp.untrusted` when the chain can't
  *     be rooted.
  *   - `timeStamp.validated` (digest binding correct) lives in success

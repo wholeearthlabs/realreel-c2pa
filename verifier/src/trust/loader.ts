@@ -4,9 +4,9 @@
 //     verification_profile), each enriched with the
 //     loaded PEM. Joined with @realreel/c2pa-trust-core's TRUSTED_ISSUERS
 //     by `id` for the exact issuerMatch at dispatch time.
-//   - trustAnchorsBundle: concatenated PEM string handed to c2pa-node's
-//     settings.trust.trust_anchors. This is the actual cryptographic
-//     trust gate.
+//   - signerAnchorsPem, tsaAnchorsPem: the PEM bundles verify.ts hands
+//     c2pa-rs as its signer and timestamp anchors. This is the actual
+//     cryptographic trust gate.
 //
 // Sources whose root_cert file does not exist on disk are skipped with
 // a warning. This lets trust-sources.yaml declare upcoming sources
@@ -24,6 +24,7 @@ import type {
   TrustSourceConfig,
   TsaRoot,
   TsaRootConfig,
+  VerificationProfile,
 } from "./types.js";
 
 interface RawConfig {
@@ -89,9 +90,7 @@ export async function loadTrustConfig(
     );
   }
 
-  // Load TSA roots. These pool into the SAME trust_anchors bundle as signer
-  // roots — c2pa-rs uses one trust pool for both signing-cert and TSA
-  // validation. Missing PEM files are skipped with a warning. Absence of a
+  // Load TSA roots. Missing PEM files are skipped with a warning. Absence of a
   // tsa_roots: section is allowed (degrades to zero TSA roots →
   // sigTst2-bearing manifests fail verify_timestamp_trust, but legacy
   // non-sigTst2 manifests still validate).
@@ -162,15 +161,8 @@ export async function loadTrustConfig(
     seen.set(id, kind);
   }
 
-  // Build the c2pa-node trust_anchors bundle: signer roots + TSA roots
-  // concatenated with newlines so the OpenSSL-style parser inside
-  // c2pa-rs reads each as a separate certificate. c2pa-rs's TSA
-  // validator pulls from the same pool when verify_timestamp_trust is
-  // enabled (see verify.ts).
-  const trustAnchorsBundle = [
-    ...sources.map((s) => s.rootCertPem.trim()),
-    ...tsaRoots.map((t) => t.rootCertPem.trim()),
-  ].join("\n");
+  const signerAnchorsPem = pemBundle(sources);
+  const tsaAnchorsPem = pemBundle(tsaRoots);
 
   // Precompute the loaded-id set for identifyTrustSource()'s hot-path
   // check. trustConfig is immutable after this returns, so memoizing
@@ -184,7 +176,12 @@ export async function loadTrustConfig(
     ...new Set(sources.flatMap((s) => s.revocation?.ocsp_hosts ?? [])),
   ];
 
-  return { sources, tsaRoots, trustAnchorsBundle, loadedIds, ocspHosts };
+  return { sources, tsaRoots, signerAnchorsPem, tsaAnchorsPem, loadedIds, ocspHosts };
+}
+
+/** The entries' roots as one PEM bundle. Entries may share a root file. */
+export function pemBundle(entries: readonly { rootCertPem: string }[]): string {
+  return [...new Set(entries.map((e) => e.rootCertPem.trim()))].join("\n");
 }
 
 // c2pa-rs HostPattern with the scheme pinned: scheme://[*.]host[:port].
@@ -221,6 +218,12 @@ function validateRevocationConfig(revocation: unknown, ctx: string): void {
   }
 }
 
+const VERIFICATION_PROFILES: ReadonlySet<VerificationProfile> = new Set([
+  "realreel",
+  "realreel_web",
+  "wrap_parent_only",
+]);
+
 function validateSourceConfig(
   cfg: TrustSourceConfig,
   yamlPath: string,
@@ -231,11 +234,11 @@ function validateSourceConfig(
   }
   // Lockstep: every YAML entry must have a matching TRUSTED_ISSUERS row in
   // @realreel/c2pa-trust-core. Without it, an unknown id would load its PEM
-  // into c2pa-node's trust_anchors bundle (chain validation accepts the
+  // into c2pa-rs's signer anchors (chain validation accepts the
   // root) but identifyTrustSource() would always return null for it
   // (manifests fail-closed as UNTRUSTED_ISSUER). Throwing at startup surfaces
   // the misconfiguration instead of failing closed silently.
-  const known = TRUSTED_ISSUERS.some((entry) => entry.id === cfg.id);
+  const known = TRUSTED_ISSUERS.find((entry) => entry.id === cfg.id);
   if (!known) {
     throw new Error(
       `${ctx}: id '${cfg.id}' has no matching entry in ` +
@@ -248,20 +251,23 @@ function validateSourceConfig(
   if (!cfg.root_cert || typeof cfg.root_cert !== "string") {
     throw new Error(`${ctx} '${cfg.id}': missing or non-string 'root_cert'`);
   }
-  if (
-    cfg.verification_profile !== "realreel" &&
-    cfg.verification_profile !== "wrap_parent_only"
-  ) {
+  if (!VERIFICATION_PROFILES.has(cfg.verification_profile)) {
     throw new Error(
-      `${ctx} '${cfg.id}': unknown verification_profile '${cfg.verification_profile}' (expected 'realreel' or 'wrap_parent_only')`,
+      `${ctx} '${cfg.id}': unknown verification_profile '${cfg.verification_profile}' (expected one of: ${[...VERIFICATION_PROFILES].join(", ")})`,
+    );
+  }
+  // Under any other profile, an upload-only issuer could vouch for captures.
+  if ((known.uploadOnly === true) !== (cfg.verification_profile === "realreel_web")) {
+    throw new Error(
+      `${ctx} '${cfg.id}': verification_profile 'realreel_web' is for upload-only issuers, and they can have no other`,
     );
   }
   if (cfg.revocation !== undefined) {
     // RealReel certificates are revoked through the issued-certificates
     // ledger; the verifier never contacts RealReel's own responder.
-    if (cfg.verification_profile === "realreel") {
+    if (cfg.verification_profile !== "wrap_parent_only") {
       throw new Error(
-        `${ctx} '${cfg.id}': a 'realreel' source cannot declare 'revocation' (revocation comes from the ledger)`,
+        `${ctx} '${cfg.id}': a '${cfg.verification_profile}' source cannot declare 'revocation' (revocation comes from the ledger)`,
       );
     }
     validateRevocationConfig(cfg.revocation, `${ctx} '${cfg.id}'`);

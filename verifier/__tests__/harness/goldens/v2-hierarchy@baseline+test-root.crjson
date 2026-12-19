@@ -5,7 +5,7 @@
   },
   "jsonGenerator": {
     "name": "c2pa-rs",
-    "version": "0.91.2"
+    "version": "0.92.8"
   },
   "manifests": [
     {
@@ -41,14 +41,12 @@
           }
         },
         "c2pa.thumbnail.claim": {
-          "format": "image/jpeg",
-          "hash": "b64'zKqBoehNVU3JDjoWuw5yRpyOZDos+maQsvcdQSUX18U='",
-          "identifier": "self#jumbf=/c2pa/urn:c2pa:83e6f941-0bd8-457c-a460-9ab7705e0a75/c2pa.assertions/c2pa.thumbnail.claim"
+          "mimeType": "image/jpeg",
+          "thumbnailType": 0
         },
         "c2pa.thumbnail.ingredient": {
-          "format": "image/jpeg",
-          "hash": "b64'm/q8cUR41FaceJEMBFZbrPBFuJsOeS0Fl54UdZf+Xdo='",
-          "identifier": "self#jumbf=/c2pa/urn:c2pa:83e6f941-0bd8-457c-a460-9ab7705e0a75/c2pa.assertions/c2pa.thumbnail.ingredient"
+          "mimeType": "image/jpeg",
+          "thumbnailType": 1
         }
       },
       "claim.v2": {

@@ -159,7 +159,7 @@ public class PhotoAttestModule: Module {
         let claimThumbnailPath = options["claimThumbnailPath"] as? String
         let attestationEnvelope = options["attestationEnvelope"] as? [String: Any]
         let tsaUrl = options["tsaUrl"] as? String
-        let trustAnchorsPem = options["trustAnchorsPem"] as? String
+        let trustAnchors = options["trustAnchors"] as? [String: Any]
         let result = try PhotoAttestModule.signC2PAUploadInternal(
           alias: alias,
           parentMediaPath: parentMediaPath,
@@ -172,7 +172,7 @@ public class PhotoAttestModule: Module {
           claimThumbnailPath: claimThumbnailPath,
           attestationEnvelope: attestationEnvelope,
           tsaUrl: tsaUrl,
-          trustAnchorsPem: trustAnchorsPem
+          trustAnchors: trustAnchors
         )
         promise.resolve(result)
       } catch let err as PhotoAttestError {
@@ -200,13 +200,13 @@ public class PhotoAttestModule: Module {
         guard let tsaUrl = options["tsaUrl"] as? String else {
           throw PhotoAttestError(code: "INVALID_CAPTURE_CONTEXT", message: "missing 'tsaUrl'")
         }
-        let trustAnchorsPem = options["trustAnchorsPem"] as? String
+        let trustAnchors = options["trustAnchors"] as? [String: Any]
         let result = try PhotoAttestModule.signTimestampUpdateManifestInternal(
           alias: alias,
           parentMediaPath: parentMediaPath,
           certChainPEM: certChainPEM,
           tsaUrl: tsaUrl,
-          trustAnchorsPem: trustAnchorsPem
+          trustAnchors: trustAnchors
         )
         promise.resolve(result)
       } catch let err as PhotoAttestError {
@@ -681,11 +681,9 @@ public class PhotoAttestModule: Module {
     "mov": ("video/quicktime", true),
   ]
 
-  // c2pa-rs settings (thread-local, applied via Signer.loadSettings before each
-  // sign). Merge semantics mean every path must set auto_timestamp_assertion
-  // and thumbnail `enabled` EXPLICITLY rather than relying on the key's
-  // absence — otherwise a drain that turned auto-stamping on (or thumbnails
-  // off) would leak into a later capture or Stage-2 upload on that thread.
+  // c2pa-rs settings, for the context of each Builder and Reader. c2pa-rs
+  // ignores a key it doesn't know, so a misspelled one is silent. Mirror of
+  // Android SIGN_SETTINGS_JSON / UPDATE_MANIFEST_SETTINGS_JSON.
   //
   // verify_trust / verify_after_sign are off (see signCaptureManifest's comment).
   //
@@ -714,13 +712,13 @@ public class PhotoAttestModule: Module {
   private static let BUILDER_SETTINGS_JSON =
     #""created_assertion_labels":["c2pa.actions","c2pa.ingredient","c2pa.thumbnail.claim","c2pa.thumbnail.ingredient","c2pa.time-stamp","c2pa.metadata","org.realreel.capture","org.realreel.upload","org.realreel.play_integrity","org.realreel.app_attest"],"actions":{"all_actions_included":true}"#
 
-  // Android's TRUST_SETTINGS_JSON: c2pa-rs's built-in EKU list, cleared when
-  // it loads settings and reloaded only from trust_config. Lockstep with Android.
-  private static let TRUST_SETTINGS_JSON =
-    #""trust":{"trust_config":"1.3.6.1.5.5.7.3.4\n1.3.6.1.5.5.7.3.36\n1.3.6.1.5.5.7.3.8\n1.3.6.1.5.5.7.3.9\n1.3.6.1.4.1.311.76.59.1.9\n1.3.6.1.4.1.62558.2.1\n"}"#
+  // One request per timestamp. c2pa-rs's default is three of up to 10 s each,
+  // which would hold up a capture's save on a bad connection. The app tries a
+  // second service, then queues the capture for the drain.
+  private static let CORE_SETTINGS_JSON = #""core":{"time_stamp_request_attempts":1}"#
 
   private static let SIGN_SETTINGS_JSON =
-    #"{"version":1,"# + TRUST_SETTINGS_JSON + #","verify":{"verify_trust":false,"verify_after_sign":false,"remote_manifest_fetch":false,"ocsp_fetch":false},"builder":{"auto_timestamp_assertion":{"enabled":false},"thumbnail":{"enabled":true},"# + BUILDER_SETTINGS_JSON + #"}}"#
+    #"{"version":1,"# + CORE_SETTINGS_JSON + #","verify":{"verify_trust":false,"verify_after_sign":false,"remote_manifest_fetch":false,"ocsp_fetch":false},"builder":{"auto_timestamp_assertion":{"enabled":false},"# + BUILDER_SETTINGS_JSON + #"}}"#
 
   // Update-Manifest drain: auto-timestamp ON with fetch_scope=parent, so
   // c2pa-rs stamps the PARENT (Stage-1) signature it auto-incorporates from the
@@ -732,7 +730,7 @@ public class PhotoAttestModule: Module {
   // c2pa.thumbnail.ingredient when it does not (e.g. a parent signed under a
   // root outside the trust pool) — this pins the fallback off.
   private static let UPDATE_MANIFEST_SETTINGS_JSON =
-    #"{"version":1,"# + TRUST_SETTINGS_JSON + #","verify":{"verify_trust":false,"verify_after_sign":false,"remote_manifest_fetch":false,"ocsp_fetch":false},"builder":{"auto_timestamp_assertion":{"enabled":true,"skip_existing":false,"fetch_scope":"parent"},"thumbnail":{"enabled":false},"# + BUILDER_SETTINGS_JSON + #"}}"#
+    #"{"version":1,"# + CORE_SETTINGS_JSON + #","verify":{"verify_trust":false,"verify_after_sign":false,"remote_manifest_fetch":false,"ocsp_fetch":false},"builder":{"auto_timestamp_assertion":{"enabled":true,"skip_existing":false,"fetch_scope":"parent"},"thumbnail":{"enabled":false},"# + BUILDER_SETTINGS_JSON + #"}}"#
 
   // claim_generator_info.specVersion — the spec version this signer targets,
   // in the SemVer form the spec's CDDL requires; the Conformance Program
@@ -743,62 +741,50 @@ public class PhotoAttestModule: Module {
     [["name": appName, "version": appVersion, "specVersion": C2PA_SPEC_VERSION]]
   }
 
-  // Inject the client trust pool into a base settings JSON so the recorded
-  // parent-ingredient validation sees the real CA + TSA anchors. Mirror of
-  // Android's settingsWithTrustAnchors — the canonical rationale lives there,
-  // including why this is the deprecated `trust.trust_anchors` and not
-  // `trust.anchors[]`. MIGRATE BEFORE ANY BUMP PAST c2pa-rs 0.91 (0.92 drops
-  // the field silently): native/README.md "Migrating to c2pa-rs 0.92".
-  // Nil/blank anchors → base unchanged.
-  //
-  // iOS-specific: settings are thread-local (c2pa_load_settings) with merge
-  // semantics, and c2pa-rs 0.91 unions anchors instead of replacing them, so a
-  // pool lingers on its thread after an anchored sign. Inert for unanchored
-  // signs (every path sets verify_trust explicitly, as above); the one cost is
-  // that a pool dropped by an in-process JS reload stays trusted until restart.
-  // The 0.92 move to context-based builders ends this.
-  private static func settingsWithTrustAnchors(
-    _ baseSettingsJson: String,
-    trustAnchorsPem: String?
-  ) throws -> String {
-    guard let pem = trustAnchorsPem,
-          !pem.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    else {
-      return baseSettingsJson
-    }
-    guard
-      var settings = try JSONSerialization.jsonObject(
-        with: Data(baseSettingsJson.utf8)
-      ) as? [String: Any]
-    else {
-      throw PhotoAttestError(
-        code: "C2PA_SIGN_FAILED",
-        message: "base c2pa settings JSON is not an object"
-      )
-    }
-    var trust = settings["trust"] as? [String: Any] ?? [:]
-    trust["trust_anchors"] = pem
-    settings["trust"] = trust
-    var verify = settings["verify"] as? [String: Any] ?? [:]
-    verify["verify_trust"] = true
-    verify["verify_timestamp_trust"] = true
-    settings["verify"] = verify
-    let data = try JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys])
-    guard let json = String(data: data, encoding: .utf8) else {
-      throw PhotoAttestError(
-        code: "C2PA_SIGN_FAILED",
-        message: "failed to serialize c2pa settings with trust anchors"
-      )
-    }
-    return json
+  // A context-less Builder or Reader runs on c2pa-rs's defaults, with
+  // remote_manifest_fetch on and none of the builder settings, so every one here
+  // gets a context.
+  private static func c2paContext(_ settingsJson: String) throws -> C2PAContext {
+    try C2PAContext(settings: C2PASettings(json: settingsJson))
   }
 
-  // c2pa-swift's context-less Reader(format:stream:) reads under a fresh
-  // default context — c2pa-rs defaults (remote_manifest_fetch on), not the
-  // loadSettings state. Every Reader here passes this one instead, so probing
-  // a user-chosen file never goes to the network.
-  private static func readerContext() throws -> C2PAContext {
-    try C2PAContext(settings: C2PASettings(json: SIGN_SETTINGS_JSON))
+  // `baseSettingsJson` plus the app's trust anchors, for the parent-ingredient
+  // validation c2pa-rs records during the sign. Missing or unreadable anchors
+  // are logged and the sign goes ahead on the base settings. Mirror of Android's
+  // settingsWithTrustAnchors, which has the rationale.
+  private static func contextWithTrustAnchors(
+    _ baseSettingsJson: String,
+    trustAnchors: [String: Any]?
+  ) throws -> C2PAContext {
+    guard
+      let signerPem = trustAnchors?["signerAnchorsPem"] as? String,
+      let tsaPem = trustAnchors?["tsaAnchorsPem"] as? String,
+      !signerPem.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      !tsaPem.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    else {
+      NSLog("[PhotoAttest] no c2pa trust anchors; signing without them")
+      return try c2paContext(baseSettingsJson)
+    }
+    do {
+      let settings = try C2PASettings(json: baseSettingsJson)
+      let overlay = try JSONSerialization.data(withJSONObject: [
+        "trust": [
+          "anchors": [
+            ["trust_kind": "manifest", "trust_uri": "system_anchors", "trust_anchors": signerPem],
+            ["trust_kind": "tsa", "trust_uri": "system_anchors", "trust_anchors": tsaPem],
+          ]
+        ],
+        "verify": ["verify_trust": true, "verify_timestamp_trust": true],
+      ])
+      try settings.load(json: String(decoding: overlay, as: UTF8.self))
+      // c2pa-rs adds anchors without reading them, but checks the ones it holds
+      // on every update. This one makes a list that isn't valid PEM throw.
+      try settings.load(json: "{}")
+      return try C2PAContext(settings: settings)
+    } catch {
+      NSLog("[PhotoAttest] c2pa trust-anchor settings load failed; signing without trust anchors: \(error.localizedDescription)")
+      return try c2paContext(baseSettingsJson)
+    }
   }
 
   // Single-pass capture signing: build the capture manifest and sign it once
@@ -908,7 +894,7 @@ public class PhotoAttestModule: Module {
     var manifestId = ""
     do {
       let readStream = try Stream(readFrom: destURL)
-      let reader = try Reader(context: readerContext(), format: format.mime, stream: readStream)
+      let reader = try Reader(context: c2paContext(SIGN_SETTINGS_JSON), format: format.mime, stream: readStream)
       manifestId = try extractActiveManifestUrn(reader.json())
     } catch {
       NSLog("[PhotoAttest] capture manifest URN read-back failed (non-fatal): \(error.localizedDescription)")
@@ -924,7 +910,7 @@ public class PhotoAttestModule: Module {
   // older c2pa-rs (the post-sign verify ran structural cert checks beyond chain
   // validation and rejected the cert with an opaque "the certificate is
   // invalid"). The verifier authenticates by chaining to the RealReel CA, so
-  // neither flag is load-bearing for us. Global setting; idempotent.
+  // neither flag is load-bearing for us.
   private static func signCaptureManifest(
     manifestJSON: String,
     sourceURL: URL,
@@ -934,9 +920,9 @@ public class PhotoAttestModule: Module {
     certChainPEM: String,
     tsaUrl: String?
   ) throws {
-    try Signer.loadSettings(SIGN_SETTINGS_JSON, format: .json)
-
-    let builder = try Builder(manifestJSON: manifestJSON)
+    let builder = try Builder(
+      context: c2paContext(SIGN_SETTINGS_JSON), manifestJSON: manifestJSON
+    )
     try builder.setIntent(.create(.digitalCapture))
 
     // TSA: when JS passes a tsaUrl (online capture), c2pa-ios (via c2pa-rs)
@@ -992,7 +978,7 @@ public class PhotoAttestModule: Module {
     claimThumbnailPath: String?,
     attestationEnvelope: [String: Any]?,
     tsaUrl: String?,
-    trustAnchorsPem: String?
+    trustAnchors: [String: Any]?
   ) throws -> [String: String] {
     let parentURL = URL(fileURLWithPath: parentMediaPath)
     let transformedURL = URL(fileURLWithPath: transformedMediaPath)
@@ -1061,7 +1047,7 @@ public class PhotoAttestModule: Module {
     do {
       let parentReadStream = try Stream(readFrom: parentURL)
       let parentReader = try Reader(
-        context: readerContext(), format: parentFormat.mime, stream: parentReadStream
+        context: c2paContext(SIGN_SETTINGS_JSON), format: parentFormat.mime, stream: parentReadStream
       )
       parentManifestJSON = try parentReader.json()
     } catch {
@@ -1086,7 +1072,7 @@ public class PhotoAttestModule: Module {
 
     // Staging dir creation moved INTO the do/catch so any failure between
     // here and the final sign() rolls back the dir. Without this, a throw
-    // from buildUploadManifestJSON or Builder(manifestJSON:) would leave an
+    // from buildUploadManifestJSON or the Builder would leave an
     // empty staging dir behind on each retry.
     var stagingDirCreated: URL?
     let destPath: String
@@ -1114,29 +1100,10 @@ public class PhotoAttestModule: Module {
         attestationEnvelope: attestationEnvelope
       )
 
-      // Unlike Android (where builder-context threading is required), iOS
-      // settings are process-global — this load is what the addIngredient
-      // validation below reads, so the trust pool lands here.
-      //
-      // Anchor injection must never take down uploads (a settings key this
-      // c2pa build rejects, a cert in the OTA-updatable pool its PEM reader
-      // chokes on): degrade to the anchorless base settings instead of
-      // surfacing C2PA_SIGN_FAILED for every Stage-2 sign. The defer restores
-      // the base afterwards so verify_trust never lingers on for a later sign
-      // (anchors themselves may persist — merge semantics — but are inert
-      // under verify_trust:false).
-      do {
-        try Signer.loadSettings(
-          settingsWithTrustAnchors(SIGN_SETTINGS_JSON, trustAnchorsPem: trustAnchorsPem),
-          format: .json
-        )
-      } catch {
-        NSLog("[PhotoAttest] c2pa trust-anchor settings load failed; signing without trust anchors: \(error.localizedDescription)")
-        try Signer.loadSettings(SIGN_SETTINGS_JSON, format: .json)
-      }
-      defer { try? Signer.loadSettings(SIGN_SETTINGS_JSON, format: .json) }
-
-      let builder = try Builder(manifestJSON: manifestJSON)
+      let builder = try Builder(
+        context: contextWithTrustAnchors(SIGN_SETTINGS_JSON, trustAnchors: trustAnchors),
+        manifestJSON: manifestJSON
+      )
       try builder.setIntent(.edit)
 
       // Add parent ingredient — c2pa-rs hashes the parent stream + auto-
@@ -1231,7 +1198,7 @@ public class PhotoAttestModule: Module {
     parentMediaPath: String,
     certChainPEM: String,
     tsaUrl: String,
-    trustAnchorsPem: String?
+    trustAnchors: [String: Any]?
   ) throws -> [String: String] {
     let parentURL = URL(fileURLWithPath: parentMediaPath)
     let ext = parentURL.pathExtension.lowercased()
@@ -1257,7 +1224,7 @@ public class PhotoAttestModule: Module {
     // manifest is the same hard-fail class as Stage 2's STAGE1_PARENT_UNREADABLE.
     do {
       let probeStream = try Stream(readFrom: parentURL)
-      let probeReader = try Reader(context: readerContext(), format: format.mime, stream: probeStream)
+      let probeReader = try Reader(context: c2paContext(SIGN_SETTINGS_JSON), format: format.mime, stream: probeStream)
       _ = try probeReader.json()
     } catch {
       throw PhotoAttestError(
@@ -1299,28 +1266,12 @@ public class PhotoAttestModule: Module {
       stagingDirCreated = stagingDir
       let destURL = stagingDir.appendingPathComponent(outputFileName)
 
-      // Settings are PROCESS-GLOBAL (thread-local). We flip auto_timestamp_
-      // assertion ON for this Update-Manifest sign; restore the safe baseline
-      // (auto-timestamp OFF) on the way out so a Stage-2 upload — which HAS a
-      // parent and would otherwise auto-stamp it — can never inherit it, even
-      // if a future sign path forgets to lead with loadSettings. INVARIANT:
-      // every iOS sign path must call loadSettings before signing (capture +
-      // upload already do, with SIGN_SETTINGS_JSON); this defer is belt-and-
-      // suspenders, not the primary guard.
-      // Anchor-injection failure degrades to the BASE update settings (never
-      // to no settings — auto_timestamp_assertion must survive the fallback).
-      do {
-        try Signer.loadSettings(
-          settingsWithTrustAnchors(UPDATE_MANIFEST_SETTINGS_JSON, trustAnchorsPem: trustAnchorsPem),
-          format: .json
-        )
-      } catch {
-        NSLog("[PhotoAttest] c2pa trust-anchor settings load failed; stamping without trust anchors: \(error.localizedDescription)")
-        try Signer.loadSettings(UPDATE_MANIFEST_SETTINGS_JSON, format: .json)
-      }
-      defer { try? Signer.loadSettings(SIGN_SETTINGS_JSON, format: .json) }
-
-      let builder = try Builder(manifestJSON: manifestJSON)
+      let builder = try Builder(
+        context: contextWithTrustAnchors(
+          UPDATE_MANIFEST_SETTINGS_JSON, trustAnchors: trustAnchors
+        ),
+        manifestJSON: manifestJSON
+      )
       try builder.setIntent(.update)
 
       // TSA is REQUIRED here (the caller never drains without one) — c2pa-rs
@@ -1364,7 +1315,7 @@ public class PhotoAttestModule: Module {
     var manifestId = ""
     do {
       let readStream = try Stream(readFrom: URL(fileURLWithPath: destPath))
-      let reader = try Reader(context: readerContext(), format: format.mime, stream: readStream)
+      let reader = try Reader(context: c2paContext(SIGN_SETTINGS_JSON), format: format.mime, stream: readStream)
       manifestId = try extractActiveManifestUrn(reader.json())
     } catch {
       NSLog("[PhotoAttest] Update-Manifest URN read-back failed (non-fatal): \(error.localizedDescription)")

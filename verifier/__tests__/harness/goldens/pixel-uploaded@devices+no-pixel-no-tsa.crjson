@@ -5,7 +5,7 @@
   },
   "jsonGenerator": {
     "name": "c2pa-rs",
-    "version": "0.91.2"
+    "version": "0.92.8"
   },
   "manifests": [
     {
@@ -207,14 +207,12 @@
           "tiff:Software": "HDR+ 1.0.936816820zd"
         },
         "c2pa.thumbnail.claim": {
-          "format": "image/jpeg",
-          "hash": "b64'm1WF6udzIHlMY2K9xB/Z9zJ5MuFeaeipb+JYmHnnoSc='",
-          "identifier": "self#jumbf=/c2pa/urn:c2pa:f8f9a788-7922-4cc6-bf52-212ab1490958/c2pa.assertions/c2pa.thumbnail.claim"
+          "mimeType": "image/jpeg",
+          "thumbnailType": 0
         },
         "c2pa.thumbnail.ingredient": {
-          "format": "image/jpeg",
-          "hash": "b64'tSiA/bPpR74ttPOh4EI6+Es/pSoq8XxCwlm4xj1aIHk='",
-          "identifier": "self#jumbf=/c2pa/urn:c2pa:f8f9a788-7922-4cc6-bf52-212ab1490958/c2pa.assertions/c2pa.thumbnail.ingredient"
+          "mimeType": "image/jpeg",
+          "thumbnailType": 1
         },
         "org.realreel.play_integrity": {
           "challenge": "itsyzXGChGEj25YVrfMftdhgiMsOfZlNb8BzxvjHxF4=",

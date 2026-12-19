@@ -53,6 +53,7 @@ import {
   buildAndroidRevocationLoader,
 } from "../_shared/attestation/android_revocation.ts";
 import {
+  assuranceLevelFor,
   AttestationError,
   base64ToBytes,
   bytesToBase64,
@@ -60,15 +61,13 @@ import {
   extractCSRSpkiDer,
   extractSpkiDer,
   issueLeafChainFromCSR,
+  leafValidityDays,
   parseCertFromPem,
   parseCSRFromPem,
   resolveLeafProfile,
   verifyCSRSignature,
 } from "../_shared/attestation/pki.ts";
-import type {
-  AssuranceLevel,
-  LeafPlatform,
-} from "../_shared/attestation/pki.ts";
+import type { LeafPlatform } from "../_shared/attestation/pki.ts";
 import type { KmsCredentials } from "../_shared/kms.ts";
 import {
   KMS_EXPECTED_ALGORITHM,
@@ -82,32 +81,6 @@ import {
   MAX_SIGNING_KEY_ID_CHARS,
   REQUIRE_PRODUCTION_APPATTEST,
 } from "../_shared/config.ts";
-
-// Leaf validity. Short because TSA timestamping keeps a capture stamped
-// before its leaf expires verifiable past expiry, so a short leaf no longer
-// caps the offline-upload window. Buys rolling patch-currency (stale devices
-// age off) + a revocation TTL; healthy devices silently re-enroll ~30 days
-// before expiry via a non-destructive key rotation (the app's enrollment
-// client).
-//
-// Validity follows the assurance level the leaf's c2pa-al extension declares:
-// CP §7.1.2 caps AL2 at 90 days, AL1 at 366. Both come from assuranceLevelFor
-// so they cannot disagree.
-//
-// No verifier-side sync needed: the verifier's time gate reads each leaf's
-// actual issued_at/expires_at from the issued_certificates ledger
-// (checkLedgerTimeBounds in verifier/src/cert-validity.ts), so changing a
-// lifetime here propagates through the ledger rows automatically.
-export function leafValidityDays(assuranceLevel: AssuranceLevel): number {
-  return assuranceLevel === "AL2" ? 90 : 180;
-}
-
-// iOS is AL1 by policy (CP Apple-side CA validation guidance is still "under
-// development"). Android is AL2: validateAndroidAttestation enforces the full
-// CP Appendix A.3.1 evidence table and rejects anything short of it.
-export function assuranceLevelFor(platform: LeafPlatform): AssuranceLevel {
-  return platform === "android" ? "AL2" : "AL1";
-}
 
 interface AndroidEnrollmentInputs {
   certChainBase64: string[];

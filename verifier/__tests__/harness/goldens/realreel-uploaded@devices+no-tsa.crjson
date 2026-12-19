@@ -5,7 +5,7 @@
   },
   "jsonGenerator": {
     "name": "c2pa-rs",
-    "version": "0.91.2"
+    "version": "0.92.8"
   },
   "manifests": [
     {
@@ -192,9 +192,8 @@
           "tiff:Orientation": "1"
         },
         "c2pa.thumbnail.claim": {
-          "format": "image/jpeg",
-          "hash": "b64'+7IqK1an3scfbM9EHRV1ZFm/uIMJFs7grHvGrQClnuI='",
-          "identifier": "self#jumbf=/c2pa/urn:c2pa:4c261ecf-28b4-43f7-9612-cc2081e5aa80/c2pa.assertions/c2pa.thumbnail.claim"
+          "mimeType": "image/jpeg",
+          "thumbnailType": 0
         },
         "org.realreel.play_integrity": {
           "challenge": "lN0wGw/UbZP5B4QmZqj5lwvCXdUicsUmuuxLZnLqrD8=",
@@ -419,9 +418,8 @@
           "pad": "b64'AAAAAAAAAA=='"
         },
         "c2pa.thumbnail.claim": {
-          "format": "image/jpeg",
-          "hash": "b64'3xZ7IqpzyifBHcKsVe/qS3HwsRqby/XQuPJsFp4qp5w='",
-          "identifier": "self#jumbf=/c2pa/urn:c2pa:f801a70c-9962-4fab-8879-f245e827e5a8/c2pa.assertions/c2pa.thumbnail.claim"
+          "mimeType": "image/jpeg",
+          "thumbnailType": 0
         },
         "org.realreel.capture": {
           "appVersion": "0.2.1",

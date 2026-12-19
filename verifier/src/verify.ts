@@ -1,8 +1,8 @@
 // Main verify orchestrator. Called by the /verify route handler in
 // server.ts AFTER auth + SSRF + If-Match guards have passed.
 //
-//   1. Hand the asset bytes to c2pa-node's Reader.fromAsset() with our
-//      curated trust anchor bundle as the only anchor set.
+//   1. Hand the asset bytes to c2pa-node's Reader.fromAsset() with
+//      trust-sources.yaml's roots as the only anchors.
 //   2. Reader returns null if no C2PA provenance is embedded → reject
 //      as MANIFEST_MALFORMED.
 //   2b. Refuse generative-AI provenance declared on the active manifest or
@@ -11,19 +11,16 @@
 //      the same code.
 //   3. Identify the trust source from the active manifest's
 //      signature_info.issuer.
-//   4. Force-wrap: the active manifest MUST be RealReel-signed. A
+//   4. Force-wrap: the active manifest MUST be RealReel-signed, by an
+//      enrolled device (realreel) or the web-signer (realreel_web). A
 //      foreign-issuer active manifest (a raw single-stage Pixel capture
 //      uploaded directly) is rejected — every upload must carry a
-//      RealReel Stage 2. There is ONE ingestion profile (realreel).
+//      RealReel Stage 2. Both run verifyRealReel and differ only in how it
+//      ties the upload to its signer.
 //   5. Run the realreel profile; it returns the sanitized manifest store,
 //      which the orchestrator passes back to the caller.
 
-import {
-  Reader,
-  createTrustSettings,
-  settingsToJson,
-  type Settings,
-} from "@contentauth/c2pa-node";
+import { Context, Reader, type Settings } from "@contentauth/c2pa-node";
 import { VerifyError, VerifyErrorCode } from "./errors.js";
 import type { PlayIntegrityConfig } from "./config.js";
 import type { TrustConfig } from "./trust/types.js";
@@ -51,14 +48,19 @@ import {
   type LocationLevel,
 } from "@realreel/c2pa-trust-core";
 
+/** A media file in memory or on disk. */
+export type MediaAsset =
+  | { buffer: Buffer; mimeType: string }
+  | { path: string; mimeType: string };
+
 export interface VerifyArgs {
   assetBytes: Buffer;
   mimeType: string;
-  /** The uploader's JWT subject. Part of the verifier's HTTP request
-   *  contract (server.ts parses + forwards it), but it does NOT gate
-   *  verification: the verifier is user-anonymous. Stage-2 attestation
-   *  forces own-key signing; the enrollment-time user_id↔key_id link is the
-   *  revocation handle, not an upload-time check. Retained for telemetry. */
+  /** The uploader's JWT subject. An upload signed by the web-signer must
+   *  carry a challenge issued to this user. A device-signed upload is not
+   *  checked against it: Stage-2 attestation forces own-key signing; the
+   *  enrollment-time user_id↔key_id link is the revocation handle, not an
+   *  upload-time check. */
   expectedUserId: string;
   /** The uploader's declared location choice, forwarded UNSIGNED from the
    *  request (server.ts validates it). Drives the location-privacy gate: a
@@ -106,10 +108,27 @@ export interface VerifyResult {
   contentHash: string;
 }
 
-// c2pa settings for Reader.fromAsset. settingsToJson() converts our camelCase to
-// c2pa-rs snake_case; without it the trustAnchors are silently ignored (every
-// manifest then reports signingCredential.untrusted). verifyTimestampTrust pins
-// the current c2pa-rs default.
+type Anchors = Pick<TrustConfig, "signerAnchorsPem" | "tsaAnchorsPem">;
+
+/** c2pa-node's settings, plus the section its type leaves out. It passes every
+ *  section on to c2pa-rs. */
+export type EngineSettings = Settings & { core: { allowedNetworkHosts: readonly string[] } };
+
+// Signers and timestamps each get their own anchors: c2pa-rs checks a timestamp
+// against the TSA ones alone and a signer against the others alone. PEM text
+// only, because a Context GETs a trust value that is a URL.
+export function trustSettings({
+  signerAnchorsPem,
+  tsaAnchorsPem,
+}: Anchors): Pick<Settings, "trust" | "tsaTrust"> {
+  return {
+    trust: { trustAnchors: signerAnchorsPem },
+    tsaTrust: { trustAnchors: tsaAnchorsPem },
+  };
+}
+
+// c2pa settings for Reader.fromAsset. c2pa-rs ignores a key it doesn't know, so
+// a misspelled one is silent. verifyTimestampTrust pins the current default.
 //
 // core.allowedNetworkHosts is the whole of c2pa-rs's outbound allow-list — the
 // OCSP responders trust-sources.yaml declares — and is checked on every request
@@ -121,49 +140,22 @@ export interface VerifyResult {
 // signingCredential.ocsp.inaccessible (informational, so the profile requires
 // the positive answer itself — see enforceParentRevocationStatus).
 //
-// Serialize with settingsToJson, never resolveSettings: resolveSettings GETs
-// any trustAnchors / userAnchors / trustConfig / allowedList handed to it as a
-// URL.
-//
-// Takes only the anchor bundle and host list so the conformance harness
+// Takes only the anchors and host list so the conformance harness
 // (src/harness/) can hand c2pa-rs a Program-supplied trust list through this
 // exact function — same settings, different anchors, no network.
-type VerifierSettings = Settings & {
-  core: { allowedNetworkHosts: string[] };
-};
-
-// c2pa-rs's built-in list of accepted signing-cert EKUs. Building its trust
-// policy from settings clears that list and reloads it only from trust_config,
-// so without this a leaf whose EKUs are only C2PA claim signing / document
-// signing reads signingCredential.invalid. Lockstep with photo-attest's native
-// settings (signing-ekus.test.ts).
-export const C2PA_SIGNING_EKU_OIDS = [
-  "1.3.6.1.5.5.7.3.4", // id-kp-emailProtection
-  "1.3.6.1.5.5.7.3.36", // id-kp-documentSigning
-  "1.3.6.1.5.5.7.3.8", // id-kp-timeStamping
-  "1.3.6.1.5.5.7.3.9", // id-kp-OCSPSigning
-  "1.3.6.1.4.1.311.76.59.1.9", // MS C2PA signing
-  "1.3.6.1.4.1.62558.2.1", // C2PA claim signing
-];
-export const C2PA_SIGNING_EKU_CONFIG = `${C2PA_SIGNING_EKU_OIDS.join("\n")}\n`;
-
 export function buildVerifierSettings(
-  trust: Pick<TrustConfig, "trustAnchorsBundle" | "ocspHosts">,
+  trust: Anchors & Pick<TrustConfig, "ocspHosts">,
   networkRevocation = false,
-): string {
-  const settings: VerifierSettings = {
-    ...createTrustSettings({
-      trustAnchors: trust.trustAnchorsBundle,
-      trustConfig: C2PA_SIGNING_EKU_CONFIG,
-    }),
-    core: { allowedNetworkHosts: [...trust.ocspHosts] },
+): EngineSettings {
+  return {
+    ...trustSettings(trust),
+    core: { allowedNetworkHosts: trust.ocspHosts },
     verify: {
       verifyTimestampTrust: true,
       remoteManifestFetch: false,
       ocspFetch: fetchesOcsp(trust, networkRevocation),
     },
   };
-  return settingsToJson(settings);
 }
 
 /** True when the settings buildVerifierSettings emits make c2pa-rs contact
@@ -175,34 +167,6 @@ export function fetchesOcsp(
   return networkRevocation && trust.ocspHosts.length > 0;
 }
 
-// c2pa-rs's HTTP client carries no timeout, so a read with OCSP fetch on is
-// bounded here: the request is released and the native read runs on to
-// completion unobserved. 10 s bounds the whole read (parse plus one or two
-// responder round trips, about 1.5 s cold) inside the route's other budgets
-// (15 s storage fetch, 10 s ffprobe).
-export const OCSP_FETCH_TIMEOUT_MS = 10_000;
-
-export function withOcspTimeout<T>(
-  read: Promise<T>,
-  ms = OCSP_FETCH_TIMEOUT_MS,
-): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () =>
-        reject(
-          new VerifyError(
-            VerifyErrorCode.VERIFIER_UNAVAILABLE,
-            `c2pa read with OCSP fetch exceeded ${ms} ms`,
-            { category: "ocsp" },
-          ),
-        ),
-      ms,
-    );
-  });
-  return Promise.race([read, timeout]).finally(() => clearTimeout(timer));
-}
-
 // The network revocation read: the same bytes again, OCSP fetch on. c2pa-rs
 // queries a responder for every claim it parses before checking signature or
 // trust, so an uploader-controlled store reaches the network only through
@@ -211,21 +175,20 @@ export function withOcspTimeout<T>(
 // claims at most. Costs one extra parse. The store it returns differs from
 // the offline one only in the OCSP codes the profile then judges.
 //
+// c2pa-rs gives up on a responder after 10 s, which then reads as inaccessible.
+//
 // The host allow-list is the capture source's own responders, not every
 // source's: c2pa-rs asks whichever responder the cert itself names, and the
 // fetched answer doesn't say which one replied, so a wider list would let
 // one source's responder vouch for a cert claiming to be another source.
-async function readStoreWithOcsp(
-  assetBytes: Buffer,
-  mimeType: string,
+export async function readStoreWithOcsp(
+  asset: MediaAsset,
   trustConfig: TrustConfig,
   ocspHosts: readonly string[],
 ): Promise<ManifestStoreShape> {
-  const reader = await withOcspTimeout(
-    Reader.fromAsset(
-      { buffer: assetBytes, mimeType },
-      buildVerifierSettings({ trustAnchorsBundle: trustConfig.trustAnchorsBundle, ocspHosts }, true),
-    ),
+  const reader = await Reader.fromAsset(
+    asset,
+    new Context(buildVerifierSettings({ ...trustConfig, ocspHosts }, true)),
   );
   if (reader === null) {
     throw new VerifyError(
@@ -240,6 +203,7 @@ export async function verify(args: VerifyArgs): Promise<VerifyResult> {
   const {
     assetBytes,
     mimeType,
+    expectedUserId,
     declaredLocation,
     trustConfig,
     playIntegrityConfig,
@@ -277,7 +241,7 @@ export async function verify(args: VerifyArgs): Promise<VerifyResult> {
   try {
     reader = await Reader.fromAsset(
       { buffer: assetBytes, mimeType: normalizedMime },
-      buildVerifierSettings(trustConfig),
+      new Context(buildVerifierSettings(trustConfig)),
     );
   } catch (e) {
     // Reader throws on parse-level errors (truncated JUMBF, etc.).
@@ -341,7 +305,8 @@ export async function verify(args: VerifyArgs): Promise<VerifyResult> {
   // trust bundle ONLY to validate Pixel *parents* in wrap mode, never to
   // ingest a Pixel-active file. UNTRUSTED_ISSUER is the closest existing
   // code — the cert chain is trusted, but not as a RealReel Stage 2.
-  if (source.profile !== "realreel") {
+  const isWebUpload = source.profile === "realreel_web";
+  if (source.profile !== "realreel" && !isWebUpload) {
     throw new VerifyError(
       VerifyErrorCode.UNTRUSTED_ISSUER,
       `active manifest issuer '${issuer}' (${source.name}) is not RealReel — ` +
@@ -369,8 +334,10 @@ export async function verify(args: VerifyArgs): Promise<VerifyResult> {
     datastore,
     tsaState,
     fetchesOcsp(trustConfig, networkRevocation)
-      ? (ocspHosts) => readStoreWithOcsp(assetBytes, normalizedMime, trustConfig, ocspHosts)
+      ? (ocspHosts) =>
+          readStoreWithOcsp({ buffer: assetBytes, mimeType: normalizedMime }, trustConfig, ocspHosts)
       : undefined,
+    isWebUpload ? expectedUserId : undefined,
   );
 
   // Derive displayed metadata from the now-verified bytes + active manifest.
@@ -394,7 +361,7 @@ function readActiveIssuer(store: ManifestStoreShape): string | null {
 }
 
 // Resolve the active manifest's signature_info.common_name. Pinned by
-// entries in TRUSTED_ISSUERS whose commonNameMatch is set (today: Pixel and ProofMode).
+// the entries in TRUSTED_ISSUERS whose commonNameMatch is set.
 // May legitimately be absent on a manifest — identifyTrustSource treats
 // null and undefined identically for the equality check.
 function readActiveCommonName(store: ManifestStoreShape): string | null {

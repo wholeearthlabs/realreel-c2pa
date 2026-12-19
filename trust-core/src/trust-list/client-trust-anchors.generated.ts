@@ -1,36 +1,38 @@
 // GENERATED FILE — DO NOT EDIT.
 // Regenerate with `npm run codegen:trust-anchors` (in trust-core/) after any
 // change to verifier/trust-sources.yaml or a PEM it references. Byte-lockstep
-// with the verifier's boot-time trust pool (client projection) is asserted by
+// with the verifier's boot-time trust pool is asserted by
 // verifier/__tests__/client-trust-anchors-lockstep.test.ts.
 //
-// Included (in order):
+// Signers (in order):
 //   - verifier/trust-sources/realreel/realreel-c2pa-root.pem (realreel)
+//   - verifier/trust-sources/realreel/realreel-c2pa-root.pem (realreel-web)
 //   - verifier/trust-sources/pixel/root.pem (pixel)
 //   - verifier/trust-sources/proofmode/root.pem (proofmode)
+// Timestamps (in order):
 //   - verifier/trust-sources/c2pa-tsa/c2pa-tsa-trust-list.pem (c2pa-tsa-list)
-// Excluded (client_bundle: false — verifier-private, see the YAML entry):
+//   - verifier/trust-sources/c2pa-tsa-fallback/digicert-trusted-root-g4.pem (digicert-tsa)
 //   - verifier/trust-sources/c2pa-tsa-fallback/fallback-tsa-roots.pem (c2pa-tsa-fallback)
 
 /**
- * The client's trust pool — content-source CA roots plus TSA roots — as one
- * concatenated PEM bundle: the pool the Cloud Run verifier loads at boot,
- * minus entries the verifier trusts privately (`client_bundle: false`,
- * e.g. the general-purpose TSA roots that anchor RealReel's own timestamps
- * but are not on the C2PA TSA Trust List — the generator must not RECORD
- * trust for those).
+ * The roots the Cloud Run verifier loads at boot, as two PEM bundles: those that
+ * may vouch for a manifest's signer, and those that may vouch for a timestamp.
+ * c2pa-rs checks each against its own kind alone.
  *
- * Pass as `trustAnchorsPem` to `@realreel/photo-attest`'s Stage-2 /
- * Update-Manifest sign calls (see that option's doc for the recorded
- * ingredient-validation rationale) so sign-time validation and server-side
- * verification agree on every root the client asserts trust for.
+ * Pass as `trustAnchors` to `@realreel/photo-attest`'s Stage-2 and
+ * Update-Manifest sign calls (that option's doc has the rationale), so sign-time
+ * validation and the verifier trust the same roots.
  *
- * Local-dev caveat: dev builds sign under the throwaway `realreel-ca-dev`
- * hierarchy, deliberately NOT in this published bundle, so a dev RealReel
- * parent records untrusted at ingest. Dev-only and harmless: the dev
- * verifier anchors that hierarchy, so its own validation clears it.
+ * Dev builds sign under the throwaway `realreel-ca-dev` hierarchy, which is not
+ * in this published bundle, so a dev RealReel parent records untrusted at
+ * ingest. The dev verifier anchors that hierarchy, so its own validation clears
+ * it.
  */
-export const CLIENT_TRUST_ANCHORS_PEM: string = `-----BEGIN CERTIFICATE-----
+export const CLIENT_TRUST_ANCHORS: Readonly<{
+  signerAnchorsPem: string;
+  tsaAnchorsPem: string;
+}> = {
+  signerAnchorsPem: `-----BEGIN CERTIFICATE-----
 MIICPzCCAcWgAwIBAgIUK7g4QvDKVbdq1t88l76ZMwiegK0wCgYIKoZIzj0EAwMw
 TDELMAkGA1UEBhMCVVMxHTAbBgNVBAoMFFdob2xlIEVhcnRoIExhYnMgTExDMR4w
 HAYDVQQDDBVSZWFsUmVlbCBDMlBBIFJvb3QgQ0EwIBcNMjYwNzI0MDAyNzAyWhgP
@@ -78,8 +80,8 @@ MCQwIgYIKwYBBQUHAgEWFmh0dHBzOi8vdHJ1Zm8uYWkvY3BjcHMwCgYIKoZIzj0E
 AwMDaQAwZgIxAMUeYWZyxS2maiVkNETL29RAuLn/gHYTkt97l6evXwHLN46v28mI
 39BIf6slyWnrCwIxAPRs/FJ+DoA0d/PCkrF946S+pG7vRqLnjB9OhMdmrMPvzaqx
 KQYOBVx7SE4Kz48W8A==
------END CERTIFICATE-----
-Subject	CN=Google C2PA Core Time-Stamping ICA G3, O=Google LLC, C=US
+-----END CERTIFICATE-----`,
+  tsaAnchorsPem: `Subject	CN=Google C2PA Core Time-Stamping ICA G3, O=Google LLC, C=US
 -----BEGIN CERTIFICATE-----
 MIICzzCCAlagAwIBAgIURQCDbnITAsVkpJ5kM3b6jwm3ZPQwCgYIKoZIzj0EAwMw
 QzELMAkGA1UEBhMCVVMxEzARBgNVBAoMCkdvb2dsZSBMTEMxHzAdBgNVBAMMFkdv
@@ -596,4 +598,95 @@ eC5jZ2k/Y2E9ZWNjYzJwYXJvb3RjYWcyMBcGA1UdIAQQMA4wDAYKKwYBBAGD6F4B
 ATAKBggqhkjOPQQDAwNpADBmAjEA0ejq4UgkDw39zAmuA2wu/iGasmvf9TA6MhdR
 b/GT6MVmss7pVXR97UoRJL4vY2UnAjEA0QsC+wkL1f79zJXwBvtDLT62nAl+Q9Y1
 sQY6c/JSJwhfp7AjdVQB3pjkW2agVu3m
------END CERTIFICATE-----`;
+-----END CERTIFICATE-----
+
+Subject	CN=Samsung C2PA Root CA G1, O=Samsung Electronics Co., Ltd., C=KR
+-----BEGIN CERTIFICATE-----
+MIICUzCCAdmgAwIBAgIUXYQuBuXdYI7lHAxAHCcQPNLbvUYwCgYIKoZIzj0EAwMw
+VzELMAkGA1UEBhMCS1IxJjAkBgNVBAoMHVNhbXN1bmcgRWxlY3Ryb25pY3MgQ28u
+LCBMdGQuMSAwHgYDVQQDDBdTYW1zdW5nIEMyUEEgUm9vdCBDQSBHMTAeFw0yNjEw
+MjYwODI2MzBaFw00NjEwMjYwODI2MzBaMFcxCzAJBgNVBAYTAktSMSYwJAYDVQQK
+DB1TYW1zdW5nIEVsZWN0cm9uaWNzIENvLiwgTHRkLjEgMB4GA1UEAwwXU2Ftc3Vu
+ZyBDMlBBIFJvb3QgQ0EgRzEwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAAQKoAWtthbv
+aezZVGq//i5MADN5FbBoMmmzt48j2zbNiLVKZ83zrlimCmgW9jLUbC1KTMtz7XEE
+GKsdADE92gyWLceNJMEzVv8ZYV1lQfFlBZTJdwZ+9/cnIODo8S6ubeSjZjBkMBIG
+A1UdEwEB/wQIMAYBAf8CAQIwDgYDVR0PAQH/BAQDAgEGMB0GA1UdDgQWBBT1OqZ3
+1TlXJV9yI+zIpgq43qZbmDAfBgNVHSMEGDAWgBT1OqZ31TlXJV9yI+zIpgq43qZb
+mDAKBggqhkjOPQQDAwNoADBlAjAlw7I2OKSx3Rlg/G0eAr22h01Yjs9myWE54q9z
+90s734WjMmAPH6Q8civjRsm2FbgCMQCi0Glq+IS0sINBpSFXKA8tY7D7O3ZIkDPW
+5McRmLTjdqTJbGhOWCPqObOM4GQE55M=
+-----END CERTIFICATE-----
+# DigiCert Trusted Root G4 — anchors http://timestamp.digicert.com
+# Subject: CN=DigiCert Trusted Root G4, O=DigiCert Inc, C=US
+# Valid: 2013-08-01 → 2038-01-15
+# Source: https://cacerts.digicert.com/DigiCertTrustedRootG4.crt.pem (downloaded 2026-05-27)
+-----BEGIN CERTIFICATE-----
+MIIFkDCCA3igAwIBAgIQBZsbV56OITLiOQe9p3d1XDANBgkqhkiG9w0BAQwFADBi
+MQswCQYDVQQGEwJVUzEVMBMGA1UEChMMRGlnaUNlcnQgSW5jMRkwFwYDVQQLExB3
+d3cuZGlnaWNlcnQuY29tMSEwHwYDVQQDExhEaWdpQ2VydCBUcnVzdGVkIFJvb3Qg
+RzQwHhcNMTMwODAxMTIwMDAwWhcNMzgwMTE1MTIwMDAwWjBiMQswCQYDVQQGEwJV
+UzEVMBMGA1UEChMMRGlnaUNlcnQgSW5jMRkwFwYDVQQLExB3d3cuZGlnaWNlcnQu
+Y29tMSEwHwYDVQQDExhEaWdpQ2VydCBUcnVzdGVkIFJvb3QgRzQwggIiMA0GCSqG
+SIb3DQEBAQUAA4ICDwAwggIKAoICAQC/5pBzaN675F1KPDAiMGkz7MKnJS7JIT3y
+ithZwuEppz1Yq3aaza57G4QNxDAf8xukOBbrVsaXbR2rsnnyyhHS5F/WBTxSD1If
+xp4VpX6+n6lXFllVcq9ok3DCsrp1mWpzMpTREEQQLt+C8weE5nQ7bXHiLQwb7iDV
+ySAdYyktzuxeTsiT+CFhmzTrBcZe7FsavOvJz82sNEBfsXpm7nfISKhmV1efVFiO
+DCu3T6cw2Vbuyntd463JT17lNecxy9qTXtyOj4DatpGYQJB5w3jHtrHEtWoYOAMQ
+jdjUN6QuBX2I9YI+EJFwq1WCQTLX2wRzKm6RAXwhTNS8rhsDdV14Ztk6MUSaM0C/
+CNdaSaTC5qmgZ92kJ7yhTzm1EVgX9yRcRo9k98FpiHaYdj1ZXUJ2h4mXaXpI8OCi
+EhtmmnTK3kse5w5jrubU75KSOp493ADkRSWJtppEGSt+wJS00mFt6zPZxd9LBADM
+fRyVw4/3IbKyEbe7f/LVjHAsQWCqsWMYRJUadmJ+9oCw++hkpjPRiQfhvbfmQ6QY
+uKZ3AeEPlAwhHbJUKSWJbOUOUlFHdL4mrLZBdd56rF+NP8m800ERElvlEFDrMcXK
+chYiCd98THU/Y+whX8QgUWtvsauGi0/C1kVfnSD8oR7FwI+isX4KJpn15GkvmB0t
+9dmpsh3lGwIDAQABo0IwQDAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIB
+hjAdBgNVHQ4EFgQU7NfjgtJxXWRM3y5nP+e6mK4cD08wDQYJKoZIhvcNAQEMBQAD
+ggIBALth2X2pbL4XxJEbw6GiAI3jZGgPVs93rnD5/ZpKmbnJeFwMDF/k5hQpVgs2
+SV1EY+CtnJYYZhsjDT156W1r1lT40jzBQ0CuHVD1UvyQO7uYmWlrx8GnqGikJ9yd
++SeuMIW59mdNOj6PWTkiU0TryF0Dyu1Qen1iIQqAyHNm0aAFYF/opbSnr6j3bTWc
+fFqK1qI4mfN4i/RN0iAL3gTujJtHgXINwBQy7zBZLq7gcfJW5GqXb5JQbZaNaHqa
+sjYUegbyJLkJEVDXCLG4iXqEI2FCKeWjzaIgQdfRnGTZ6iahixTXTBmyUEFxPT9N
+cCOGDErcgdLMMpSEDQgJlxxPwO5rIHQw0uA5NBCFIRUBCOhVMt5xSdkoF1BN5r5N
+0XWs0Mr7QbhDparTwwVETyw2m+L64kW4I1NsBm9nVX9GtUw/bihaeSbSpKhil9Ie
+4u1Ki7wb/UdKDd9nZn6yW0HQO+T0O/QEY+nvwlQAUaCKKsnOeMzV6ocEGLPOr0mI
+r/OSmbaz5mEP0oUA51Aa5BuVnRmhuZyxm7EAHu/QD09CbMkKvO5D+jpxpchNJqU1
+/YldvIViHTLSoCtU7ZpXwdv6EM8Zt4tKG48BtieVU+i2iW1bvGjUI+iLUaJW+fCm
+gKDWHrO8Dw9TdSmq6hN35N6MgSGtBxBHEa2HPQfRdbzP82Z+
+-----END CERTIFICATE-----
+# SSL.com Root Certification Authority RSA — anchors http://ts.ssl.com
+# Subject: CN=SSL.com Root Certification Authority RSA, O=SSL Corporation, C=US
+# Valid: 2016-02-12 → 2041-02-12
+# Source (canonical):  https://www.ssl.com/repository   (SSL.com's CA cert repository)
+# Source (secondary):  Mozilla CA bundle (https://curl.se/ca/cacert.pem, downloaded 2026-05-27)
+# Byte content of canonical + Mozilla extractions is identical; we use the
+# Mozilla bundle for the actual extraction because it's a well-mirrored
+# stable HTTPS resource. Re-pull from either source on rotation.
+-----BEGIN CERTIFICATE-----
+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
+WuuA8ShYIc2wBlX7Jz9TkHCpBB5XJ7k=
+-----END CERTIFICATE-----`,
+};

@@ -21,7 +21,6 @@ import {
   toFaketime,
   type CrjsonDocument,
 } from "../../src/harness/crjson.js";
-import { C2PA_SIGNING_EKU_CONFIG } from "../../src/verify.js";
 import { buildVerifierSettings } from "../../src/verify.js";
 import { AT, fixture, fixturesReady, harnessAvailable, schemaErrors, TRUST_LISTS, TSA_LISTS } from "./_support.js";
 
@@ -35,33 +34,17 @@ describe("harness inputs", () => {
     expect(pemCertificates("not a pem")).toEqual([]);
   });
 
-  it("builds the settings through the verifier's own builder, with the two lists pooled and no network", () => {
-    const settings = JSON.parse(harnessSettings(TRUST_LISTS.production, TSA_LISTS.production)) as {
-      trust: { anchors: Array<{ trust_anchors: string }> };
-      core: { allowed_network_hosts: string[] };
-      verify: Record<string, unknown>;
-    };
-    expect(settings.trust.anchors).toHaveLength(1);
-    const anchors = pemCertificates(settings.trust.anchors[0]!.trust_anchors);
-    expect(anchors).toEqual([...pemCertificates(TRUST_LISTS.production), ...pemCertificates(TSA_LISTS.production)]);
-    // Byte-identical to what verify.ts hands c2pa-node for the same bundle
-    // with network revocation off — the time-stamp-trust flag rides along,
-    // the host allow-list is empty and OCSP fetch is off, so the output is a
-    // function of its inputs (conformance evidence must be deterministic).
-    expect(harnessSettings(TRUST_LISTS.production, TSA_LISTS.production)).toBe(
-      buildVerifierSettings({ trustAnchorsBundle: anchors.join("\n") + "\n", ocspHosts: [] }),
+  it("builds the settings through the verifier's own builder, each list its own anchors, and no network", () => {
+    const settings = harnessSettings(TRUST_LISTS.production, TSA_LISTS.production);
+    const [signer, tsa] = [TRUST_LISTS.production, TSA_LISTS.production].map(pemCertificates);
+    // What verify.ts hands c2pa-node for the same anchors with network
+    // revocation off. No network, so the output is a function of its inputs
+    // (conformance evidence must be deterministic).
+    expect(settings).toEqual(
+      buildVerifierSettings({ signerAnchorsPem: signer!.join("\n"), tsaAnchorsPem: tsa!.join("\n"), ocspHosts: [] }),
     );
-    expect(settings.core).toEqual({ allowed_network_hosts: [] });
-    expect(settings.verify).toMatchObject({
-      verify_timestamp_trust: true,
-      remote_manifest_fetch: false,
-      ocsp_fetch: false,
-    });
-  });
-
-  it("omits the anchors key when both lists are empty (c2pa-rs rejects an empty anchor string)", () => {
-    const settings = JSON.parse(harnessSettings("", "")) as { trust?: object };
-    expect(settings.trust).toEqual({ trust_config: C2PA_SIGNING_EKU_CONFIG });
+    expect(settings.core).toEqual({ allowedNetworkHosts: [] });
+    expect(settings.verify).toEqual({ verifyTimestampTrust: true, remoteManifestFetch: false, ocspFetch: false });
   });
 
   it("parses the validation time strictly as RFC 3339 with an offset", () => {
@@ -178,9 +161,9 @@ describe.skipIf(!harnessAvailable || !ready)("runCrjsonHarness (end to end)", ()
     // Bump these together with ci.yml, the Dockerfile stage and the README
     // table; the cross-check only means "same engine" while the minor matches.
     const run = runCrjsonHarness({ assetPath: fixture(V2), ...production, validationTime: AT.baseline });
-    expect(run.record.validator.c2patool).toBe("c2patool 0.28.2");
-    expect(run.record.validator.c2paRs).toBe("0.91.2");
-    expect(ENGINE_IDENTITY).toEqual({ package: "@contentauth/c2pa-node", version: "0.9.10", c2paRs: "0.91.3" });
+    expect(run.record.validator.c2patool).toBe("c2patool 0.29.1");
+    expect(run.record.validator.c2paRs).toBe("0.92.8");
+    expect(ENGINE_IDENTITY).toEqual({ package: "@contentauth/c2pa-node", version: "0.12.4", c2paRs: "0.92.4" });
     expect(run.record.validator.c2paRs!.split(".").slice(0, 2)).toEqual(ENGINE_IDENTITY.c2paRs!.split(".").slice(0, 2));
     // c2pa-rs's own statement of the spec it validated against (a constant in
     // its crJSON serializer) — not ours to rewrite; noticed here if it moves.
@@ -228,31 +211,29 @@ describe.skipIf(!harnessAvailable || !ready)("runCrjsonHarness (end to end)", ()
     expect(codes(withoutRoot.crjson, "failure")).toEqual(["signingCredential.untrusted"]);
   });
 
-  it("wrap mode: the two lists are ONE anchor pool — a root present only in the TSA list still anchors a claim signer", () => {
+  it("wrap mode: a root present only in the TSA list doesn't anchor a claim signer", () => {
     // "Google C2PA Root CA G3" signs both the Pixel camera ICA and Google's
-    // TSA ICAs and is on the official C2PA TSA Trust List; c2pa-rs keeps one
-    // anchor pool (trust/types.ts "RESIDUAL"). So dropping the Pixel root
-    // from the C2PA list changes nothing while the TSA list carries it; only
-    // dropping both leaves the wrapped parent untrusted. Its leaf is past
+    // TSA ICAs and is on the official C2PA TSA Trust List, so without the Pixel
+    // root in the C2PA list the wrapped parent is untrusted, whether or not the
+    // TSA list carries it. Its leaf is past
     // notAfter (2026-12-12) on the clock, but the Stage-2 ingredient recorded
     // claimSignature.insideValidity for it, and c2pa-rs drops a live expiry so
     // attested; untrusted alone leaves the store Valid, not Invalid. The
-    // policy layer, not the engine, scopes anchor roles; this pins the raw
-    // engine. The wrapped parent's trust shows only in its FAILURE codes:
+    // wrapped parent's trust shows only in its FAILURE codes:
     // c2patool emits no per-manifest positive signingCredential code for an
     // ingredient, so "anchored" is the empty failure list the no-anchor
     // variant contrasts.
     const wrap = runCrjsonHarness({ assetPath: fixture(PIXEL_WRAP), ...production, validationTime: AT.devices });
     const noPixelRoot = runCrjsonHarness({ assetPath: fixture(PIXEL_WRAP), trustListPem: TRUST_LISTS.productionWithoutPixel, tsaTrustListPem: TSA_LISTS.production, validationTime: AT.devices });
     const noPixelNoTsa = runCrjsonHarness({ assetPath: fixture(PIXEL_WRAP), trustListPem: TRUST_LISTS.productionWithoutPixel, tsaTrustListPem: TSA_LISTS.empty, validationTime: AT.devices });
-    for (const run of [wrap, noPixelRoot]) {
-      expect(codes(run.crjson, "failure")).toEqual([]);
-      expect(codes(run.crjson, "failure", 1)).toEqual([]);
+    expect(codes(wrap.crjson, "failure")).toEqual([]);
+    expect(codes(wrap.crjson, "failure", 1)).toEqual([]);
+    for (const run of [noPixelRoot, noPixelNoTsa]) {
+      expect(codes(run.crjson, "failure")).toEqual([]); // RealReel active: own root, still listed
+      expect(codes(run.crjson, "failure", 1)).toEqual(["signingCredential.untrusted"]);
+      expect(run.record.engineVerdict?.validationState).toBe("Valid");
+      expect(run.record.engineAgreement.agree).toBe(true);
     }
-    expect(codes(noPixelNoTsa.crjson, "failure")).toEqual([]); // RealReel active: own root, still listed
-    expect(codes(noPixelNoTsa.crjson, "failure", 1)).toEqual(["signingCredential.untrusted"]);
-    expect(noPixelNoTsa.record.engineVerdict?.validationState).toBe("Valid");
-    expect(noPixelNoTsa.record.engineAgreement.agree).toBe(true);
   });
 
   it("the TSA trust list reaches the validator: an empty list leaves the time-stamp untrusted", () => {
@@ -283,7 +264,7 @@ describe.skipIf(!harnessAvailable || !ready)("runCrjsonHarness (end to end)", ()
     expect(run.record.engineAgreement.agree).toBe(true);
   });
 
-  it("KNOWN LIMITATION (c2pa-rs ≤ 0.91.2): the crJSON serializer aborts on an ingredient v3 that breaks the CDDL co-presence rule", () => {
+  it("KNOWN LIMITATION (c2pa-rs ≤ 0.92.8): the crJSON serializer aborts on an ingredient v3 that breaks the CDDL co-presence rule", () => {
     // pixel-edited.jpg's ingredient has activeManifest without
     // validationResults; c2pa-rs's Ingredient serializer Errs and crjson.rs
     // propagates it, so c2patool exits instead of emitting `{}` for that

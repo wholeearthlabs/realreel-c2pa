@@ -38,7 +38,6 @@ import org.contentauth.c2pa.DigitalSourceType
 import org.contentauth.c2pa.FileStream
 import org.contentauth.c2pa.KeyStoreSigner
 import org.contentauth.c2pa.Reader as C2PAReader
-import org.contentauth.c2pa.Signer as C2PASigner
 import org.contentauth.c2pa.SigningAlgorithm
 import org.json.JSONArray
 import org.json.JSONObject
@@ -217,11 +216,11 @@ class PhotoAttestModule : Module() {
       @Suppress("UNCHECKED_CAST")
       val attestationEnvelope = options["attestationEnvelope"] as? Map<String, Any?>
       val tsaUrl = options["tsaUrl"] as? String
-      val trustAnchorsPem = options["trustAnchorsPem"] as? String
+      val trustAnchors = options["trustAnchors"] as? Map<*, *>
       signC2PAUploadInternal(
         alias, parentMediaPath, transformedMediaPath, certChainPEM,
         actions, gps, locationLabel, captureTimestampMs, claimThumbnailPath, attestationEnvelope, tsaUrl,
-        trustAnchorsPem,
+        trustAnchors,
       )
     }
 
@@ -238,8 +237,8 @@ class PhotoAttestModule : Module() {
         ?: throw CodedException("INVALID_CAPTURE_CONTEXT", "missing 'certChainPEM'", null)
       val tsaUrl = options["tsaUrl"] as? String
         ?: throw CodedException("INVALID_CAPTURE_CONTEXT", "missing 'tsaUrl'", null)
-      val trustAnchorsPem = options["trustAnchorsPem"] as? String
-      signTimestampUpdateManifestInternal(alias, parentMediaPath, certChainPEM, tsaUrl, trustAnchorsPem)
+      val trustAnchors = options["trustAnchors"] as? Map<*, *>
+      signTimestampUpdateManifestInternal(alias, parentMediaPath, certChainPEM, tsaUrl, trustAnchors)
     }
 
     // Overwrite a gallery asset's bytes in place with a stamped file. The app
@@ -471,10 +470,10 @@ class PhotoAttestModule : Module() {
     }
 
   // Read an asset's manifest-store JSON under SIGN_SETTINGS_JSON's verify pins.
-  // Since c2pa-android 0.0.11, Reader.fromStream reads with a default c2pa-rs
-  // context (remote_manifest_fetch ON) and loadSettings no longer reaches it, so
-  // the pins go in through an explicit context: reading a user-chosen parent
-  // must never make the device issue an outbound request.
+  // Reader.fromStream reads with a default c2pa-rs context
+  // (remote_manifest_fetch ON), so the pins go in through an explicit one:
+  // reading a user-chosen parent must never make the device issue an outbound
+  // request.
   private fun readManifestStoreJson(file: File, mime: String): String {
     var settings: C2PASettings? = null
     var context: C2PAContext? = null
@@ -499,8 +498,7 @@ class PhotoAttestModule : Module() {
   // Sign a capture manifest into `destFile` with the hardware key for `alias`.
   // Disables c2pa-rs's post-sign verification (both trust-chain and structural
   // checks) — our leaf chains only to the RealReel CA, not a public CA, and the
-  // verifier authenticates by chaining to the RealReel CA. Global setting,
-  // idempotent.
+  // verifier authenticates by chaining to the RealReel CA.
   private fun signCaptureManifest(
     manifestJSON: String,
     sourceFile: File,
@@ -510,18 +508,13 @@ class PhotoAttestModule : Module() {
     certChainPEM: String,
     tsaUrl: String?,
   ) {
-    C2PASigner.loadSettings(SIGN_SETTINGS_JSON, "json")
-
     var sourceStream: FileStream? = null
     var destStream: FileStream? = null
     var signSettings: C2PASettings? = null
     var builder: Builder? = null
     try {
-      // Thread SIGN_SETTINGS_JSON into the builder's own context like the
-      // Stage-2 / Update-Manifest paths do (global loadSettings does not
-      // reliably reach a plain Builder.fromJson(json); see the Update-Manifest
-      // path): it carries BUILDER_SETTINGS_JSON. No fallback to a plain
-      // Builder.fromJson(json): that would sign a non-conformant manifest
+      // SIGN_SETTINGS_JSON carries BUILDER_SETTINGS_JSON. No fallback to a
+      // plain Builder.fromJson(json): that would sign a non-conformant manifest
       // silently. A throw here reaches JS, which saves the capture unsigned
       // and reports it — same as iOS.
       signSettings = C2PASettings.create().updateFromString(SIGN_SETTINGS_JSON, "json")
@@ -582,7 +575,7 @@ class PhotoAttestModule : Module() {
     parentMediaPath: String,
     certChainPEM: String,
     tsaUrl: String,
-    trustAnchorsPem: String?,
+    trustAnchors: Map<*, *>?,
   ): Map<String, String> {
     val parentFile = File(parentMediaPath)
     if (!parentFile.exists()) {
@@ -652,32 +645,9 @@ class PhotoAttestModule : Module() {
       stagingDir = dir
       val destFile = File(dir, outputFileName)
 
-      // CRITICAL: pass auto_timestamp_assertion settings EXPLICITLY to the
-      // builder, NOT via the global C2PASigner.loadSettings(...) thread-local.
-      // In c2pa-rs 0.79.5, Builder.maybe_add_timestamp reads `self.context()
-      // .settings()` — the builder's OWN context — and a plain
-      // Builder.fromJson(json) does NOT reliably inherit the global thread-local
-      // settings across the Expo/JNI boundary (the global path silently left
-      // auto_timestamp_assertion.enabled=false, so the c2pa.time-stamp assertion
-      // was never produced — only the COSE sigTst2 on the Update Manifest's own
-      // signature). The fromJson(json, settings) overload threads the settings
-      // straight into the builder's context.
-      //
-      // Anchor-injection failure degrades to the BASE update settings, not to
-      // a plain builder — auto_timestamp_assertion is what makes this an
-      // Update-Manifest drain at all, and it must survive the fallback.
-      updateSettings = try {
-        C2PASettings.create().updateFromString(
-          settingsWithTrustAnchors(UPDATE_MANIFEST_SETTINGS_JSON, trustAnchorsPem),
-          "json",
-        )
-      } catch (e: Exception) {
-        android.util.Log.w(
-          "PhotoAttest",
-          "c2pa settings threading failed; stamping without trust anchors: ${e.message}",
-        )
-        C2PASettings.create().updateFromString(UPDATE_MANIFEST_SETTINGS_JSON, "json")
-      }
+      // A plain Builder.fromJson(json) signs under c2pa-rs's defaults, which
+      // silently leave out the c2pa.time-stamp assertion.
+      updateSettings = settingsWithTrustAnchors(UPDATE_MANIFEST_SETTINGS_JSON, trustAnchors)
 
       builder = Builder.fromJson(manifestJSON, updateSettings)
       builder.setIntent(BuilderIntent.Update)
@@ -781,7 +751,7 @@ class PhotoAttestModule : Module() {
     claimThumbnailPath: String?,
     attestationEnvelope: Map<String, Any?>?,
     tsaUrl: String?,
-    trustAnchorsPem: String?,
+    trustAnchors: Map<*, *>?,
   ): Map<String, String> {
     val parentFile = File(parentMediaPath)
     val transformedFile = File(transformedMediaPath)
@@ -902,31 +872,7 @@ class PhotoAttestModule : Module() {
         attestationEnvelope = attestationEnvelope,
       )
 
-      // Global load carries the BASE settings only — the trust pool never
-      // touches process-global state on Android. The settings that matter for
-      // the recorded ingredient validation are the ones threaded into the
-      // builder's OWN context below: the global loadSettings does not reliably
-      // reach a plain Builder.fromJson(json) across the Expo/JNI boundary (see
-      // the Update-Manifest path's comment for the original discovery).
-      C2PASigner.loadSettings(SIGN_SETTINGS_JSON, "json")
-
-      signSettings = try {
-        C2PASettings.create().updateFromString(
-          settingsWithTrustAnchors(SIGN_SETTINGS_JSON, trustAnchorsPem),
-          "json",
-        )
-      } catch (e: Exception) {
-        // Anchor injection must never take down uploads: a cert in the
-        // (OTA-updatable) pool the PEM reader chokes on would otherwise
-        // hard-fail EVERY Stage-2 sign. Degrade to the anchorless BASE
-        // settings — never to a settings-less builder, which would drop
-        // BUILDER_SETTINGS_JSON and sign a non-conformant manifest.
-        android.util.Log.w(
-          "PhotoAttest",
-          "c2pa trust-anchor settings failed; signing without trust anchors: ${e.message}",
-        )
-        C2PASettings.create().updateFromString(SIGN_SETTINGS_JSON, "json")
-      }
+      signSettings = settingsWithTrustAnchors(SIGN_SETTINGS_JSON, trustAnchors)
       builder = Builder.fromJson(manifestJSON, signSettings)
       builder.setIntent(BuilderIntent.Edit)
 
@@ -1841,11 +1787,9 @@ class PhotoAttestModule : Module() {
       "mov" to ("video/quicktime" to true),
     )
 
-    // c2pa-rs settings (global, applied via loadSettings before each sign).
-    // Merge semantics mean every path must set auto_timestamp_assertion.enabled
-    // EXPLICITLY — otherwise a drain that turned it on would leak into a later
-    // Stage-2 upload, whose parentOf ingredient WOULD then get auto-stamped.
-    // Mirror of iOS SIGN_SETTINGS_JSON / UPDATE_MANIFEST_SETTINGS_JSON.
+    // c2pa-rs settings, for the context of each Builder and Reader. c2pa-rs
+    // ignores a key it doesn't know, so a misspelled one is silent. Mirror of iOS
+    // SIGN_SETTINGS_JSON / UPDATE_MANIFEST_SETTINGS_JSON.
     //
     // Capture + Stage-2 upload: auto-timestamp OFF (their TSA, when any, is the
     // inline sigTst2 c2pa-rs fetches over the CURRENT signature via the signer's
@@ -1875,15 +1819,13 @@ class PhotoAttestModule : Module() {
     const val BUILDER_SETTINGS_JSON =
       """"created_assertion_labels":["c2pa.actions","c2pa.ingredient","c2pa.thumbnail.claim","c2pa.thumbnail.ingredient","c2pa.time-stamp","c2pa.metadata","org.realreel.capture","org.realreel.upload","org.realreel.play_integrity","org.realreel.app_attest"],"actions":{"all_actions_included":true}"""
 
-    // c2pa-rs's built-in list of accepted signing-cert EKUs, which it clears
-    // when it loads settings and reloads only from trust_config. In every base
-    // settings JSON, so the anchorless fallbacks keep it too. Lockstep with iOS
-    // and the verifier (verifier/__tests__/signing-ekus.test.ts).
-    const val TRUST_SETTINGS_JSON =
-      """"trust":{"trust_config":"1.3.6.1.5.5.7.3.4\n1.3.6.1.5.5.7.3.36\n1.3.6.1.5.5.7.3.8\n1.3.6.1.5.5.7.3.9\n1.3.6.1.4.1.311.76.59.1.9\n1.3.6.1.4.1.62558.2.1\n"}"""
+    // One request per timestamp. c2pa-rs's default is three of up to 10 s each,
+    // which would hold up a capture's save on a bad connection. The app tries a
+    // second service, then queues the capture for the drain.
+    const val CORE_SETTINGS_JSON = """"core":{"time_stamp_request_attempts":1}"""
 
     const val SIGN_SETTINGS_JSON =
-      """{"version":1,$TRUST_SETTINGS_JSON,"verify":{"verify_trust":false,"verify_after_sign":false,"remote_manifest_fetch":false,"ocsp_fetch":false},"builder":{"auto_timestamp_assertion":{"enabled":false},$BUILDER_SETTINGS_JSON}}"""
+      """{"version":1,$CORE_SETTINGS_JSON,"verify":{"verify_trust":false,"verify_after_sign":false,"remote_manifest_fetch":false,"ocsp_fetch":false},"builder":{"auto_timestamp_assertion":{"enabled":false},$BUILDER_SETTINGS_JSON}}"""
 
     // Update-Manifest drain: auto-timestamp ON with fetch_scope=parent, so
     // c2pa-rs stamps the PARENT (Stage-1) signature it auto-incorporates from
@@ -1895,48 +1837,73 @@ class PhotoAttestModule : Module() {
     // c2pa.thumbnail.ingredient when it does not (e.g. a parent signed under a
     // root outside the trust pool) — this pins the fallback off.
     const val UPDATE_MANIFEST_SETTINGS_JSON =
-      """{"version":1,$TRUST_SETTINGS_JSON,"verify":{"verify_trust":false,"verify_after_sign":false,"remote_manifest_fetch":false,"ocsp_fetch":false},"builder":{"auto_timestamp_assertion":{"enabled":true,"skip_existing":false,"fetch_scope":"parent"},"thumbnail":{"enabled":false},$BUILDER_SETTINGS_JSON}}"""
+      """{"version":1,$CORE_SETTINGS_JSON,"verify":{"verify_trust":false,"verify_after_sign":false,"remote_manifest_fetch":false,"ocsp_fetch":false},"builder":{"auto_timestamp_assertion":{"enabled":true,"skip_existing":false,"fetch_scope":"parent"},"thumbnail":{"enabled":false},$BUILDER_SETTINGS_JSON}}"""
 
     // claim_generator_info.specVersion — the spec version this signer targets,
     // in the SemVer form the spec's CDDL requires; the Conformance Program
     // requires it to match the CPL record. Lockstep with iOS.
     const val C2PA_SPEC_VERSION = "2.4.0"
 
-    // Inject the client trust pool (trust-core's CLIENT_TRUST_ANCHORS_PEM,
-    // passed from JS) into a base settings JSON. With anchors present, the
-    // parent-ingredient validation c2pa-rs runs during the sign — whose
-    // outcome it RECORDS into the signed c2pa.ingredient.v3
-    // `validationResults` — checks signing-cert and TSA chains against the
-    // pool instead of running anchorless and permanently recording
-    // signingCredential.untrusted / timeStamp.untrusted for trusted parents
-    // (a C2PA generator-conformance failure: the CA and TSA Trust Lists
-    // must be consulted at ingest). One explicit pool shared by cert + TSA
-    // validation (as the verifier's buildVerifierSettings), with
-    // verify_timestamp_trust pinned on. Everything else — verify_after_sign,
-    // the remote_manifest_fetch/ocsp_fetch SSRF pins — comes from the base
-    // JSON untouched. Null/blank anchors → base returned unchanged. Built
-    // via JSONObject so the multi-line PEM is escaped correctly.
+    // `baseSettingsJson` plus the app's trust anchors (trust-core's
+    // CLIENT_TRUST_ANCHORS, passed from JS). c2pa-rs validates the parent
+    // ingredient during the sign and RECORDS the outcome in the signed
+    // c2pa.ingredient.v3 `validationResults`. Without anchors it would record
+    // trusted parents as untrusted, a C2PA generator-conformance failure: the CA
+    // and TSA Trust Lists must be consulted at ingest.
     //
-    // Deliberately the deprecated trust.trust_anchors, not trust.anchors[]:
-    // c2pa-rs 0.91 migrates it into one anchors[] entry (kind manifest, which
-    // also anchors TSA chains) and is the only form it parses at load, so a
-    // pool it can't read throws into the anchorless-with-a-log fallbacks
-    // above. anchors[] entries load unchecked there and would fail later, past
-    // those fallbacks. MIGRATE BEFORE ANY BUMP PAST c2pa-rs 0.91: 0.92 removes
-    // the field and then ignores it, signing anchorless with no error. Steps:
-    // native/README.md "Migrating to c2pa-rs 0.92". Lockstep with iOS.
-    fun settingsWithTrustAnchors(baseSettingsJson: String, trustAnchorsPem: String?): String {
-      if (trustAnchorsPem.isNullOrBlank()) return baseSettingsJson
-      val settings = JSONObject(baseSettingsJson)
-      val trust = settings.optJSONObject("trust")
-        ?: JSONObject().also { settings.put("trust", it) }
-      trust.put("trust_anchors", trustAnchorsPem)
-      val verify = settings.optJSONObject("verify")
-        ?: JSONObject().also { settings.put("verify", it) }
-      verify.put("verify_trust", true)
-      verify.put("verify_timestamp_trust", true)
-      return settings.toString()
+    // The two lists stay apart: c2pa-rs checks a signer against `manifest`
+    // anchors alone and a timestamp against `tsa` ones.
+    //
+    // Missing or unreadable anchors are logged and the sign goes ahead on the
+    // base settings: a bad cert in the (OTA-updatable) lists must never take down
+    // uploads. Never fall back to a builder without settings, which would drop
+    // BUILDER_SETTINGS_JSON and the drain's auto_timestamp_assertion. Lockstep
+    // with iOS.
+    private fun settingsWithTrustAnchors(
+      baseSettingsJson: String,
+      trustAnchors: Map<*, *>?,
+    ): C2PASettings {
+      val signerPem = trustAnchors?.get("signerAnchorsPem") as? String
+      val tsaPem = trustAnchors?.get("tsaAnchorsPem") as? String
+      if (signerPem.isNullOrBlank() || tsaPem.isNullOrBlank()) {
+        android.util.Log.w("PhotoAttest", "no c2pa trust anchors; signing without them")
+        return C2PASettings.create().updateFromString(baseSettingsJson, "json")
+      }
+      val settings = C2PASettings.create()
+      try {
+        // Via JSONObject so the multi-line PEM is escaped correctly.
+        val json = JSONObject(baseSettingsJson)
+        json.put(
+          "trust",
+          JSONObject().put(
+            "anchors",
+            JSONArray()
+              .put(trustAnchor("manifest", signerPem))
+              .put(trustAnchor("tsa", tsaPem)),
+          ),
+        )
+        json.getJSONObject("verify")
+          .put("verify_trust", true)
+          .put("verify_timestamp_trust", true)
+        settings.updateFromString(json.toString(), "json")
+        // c2pa-rs adds anchors without reading them, but checks the ones it holds
+        // on every update. This one makes a list that isn't valid PEM throw.
+        settings.updateFromString("{}", "json")
+        return settings
+      } catch (e: Exception) {
+        settings.close()
+        android.util.Log.w(
+          "PhotoAttest",
+          "c2pa trust-anchor settings load failed; signing without trust anchors: ${e.message}",
+        )
+        return C2PASettings.create().updateFromString(baseSettingsJson, "json")
+      }
     }
+
+    private fun trustAnchor(kind: String, pem: String) = JSONObject()
+      .put("trust_kind", kind)
+      .put("trust_uri", "system_anchors")
+      .put("trust_anchors", pem)
 
     // Hard timeouts for the two blocking Tasks.await calls. Without these,
     // a stuck Google Play services call would pin the calling thread until

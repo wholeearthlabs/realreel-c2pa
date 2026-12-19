@@ -1,13 +1,8 @@
 // Targeted tests for loadTrustConfig invariants that don't surface
 // via the end-to-end verify-*.test.ts fixtures.
 //
-// Today the suite covers exactly one invariant: every YAML source id
-// must have a matching @realreel/c2pa-trust-core TRUSTED_ISSUERS row.
-// This replaces the deleted trust-list-yaml-lockstep.test.ts (which
-// guarded YAML/shared drift on the issuer_match field — no longer a
-// distinct concern after f00153b's single-source refactor) with a
-// runtime startup-time check inside the loader, plus this assertion
-// that the check fires.
+// The main one: every YAML source id must have a matching
+// @realreel/c2pa-trust-core TRUSTED_ISSUERS row, or the loader throws.
 
 import { describe, it, expect, afterAll } from "vitest";
 import { writeFile, rm, mkdir, copyFile } from "node:fs/promises";
@@ -105,13 +100,26 @@ sources:
     expect(config.loadedIds.has("realreel")).toBe(true);
   });
 
-  it("loads tsa_roots into trustAnchorsBundle without requiring TRUSTED_ISSUERS membership", async () => {
+  it.each([
+    ["realreel-web", "realreel"],
+    ["realreel", "realreel_web"],
+  ])("throws when '%s' is declared with the profile '%s'", async (id, profile) => {
+    const yamlPath = await writeYamlFixture(`
+sources:
+  - id: ${id}
+    name: RealReel
+    description: Test fixture.
+    root_cert: trust-sources/realreel/root.pem
+    verification_profile: ${profile}
+`);
+    await expect(loadTrustConfig(yamlPath)).rejects.toThrow(/upload-only/);
+  });
+
+  it("loads tsa_roots into tsaAnchorsPem alone, without requiring TRUSTED_ISSUERS membership", async () => {
     // TSA roots don't sign content — they sign timestamps over
-    // signatures. They're trust-pool members but not content issuers,
-    // so they're exempt from the TRUSTED_ISSUERS lockstep check. The
-    // loader concatenates them into the same trustAnchorsBundle (single
-    // c2pa-rs trust pool for both signing-cert and TSA validation) but
-    // does NOT include them in loadedIds (which is used by
+    // signatures. They're anchors but not content issuers, so they're
+    // exempt from the TRUSTED_ISSUERS lockstep check, kept apart from the
+    // signers' anchors, and left out of loadedIds (which is used by
     // identifyTrustSource() to route content manifests, never TSAs).
     const yamlPath = await writeYamlFixtureWithTsa(`
 sources:
@@ -132,9 +140,8 @@ tsa_roots:
     expect(config.tsaRoots).toHaveLength(1);
     expect(config.tsaRoots[0]!.id).toBe("c2pa-tsa-list");
     expect(config.tsaRoots[0]!.rootCertPem).toContain("BEGIN CERTIFICATE");
-    // Bundle contains BOTH the signer root and the TSA roots.
-    expect(config.trustAnchorsBundle).toContain(config.sources[0]!.rootCertPem.trim());
-    expect(config.trustAnchorsBundle).toContain(config.tsaRoots[0]!.rootCertPem.trim());
+    expect(config.signerAnchorsPem).toBe(config.sources[0]!.rootCertPem.trim());
+    expect(config.tsaAnchorsPem).toBe(config.tsaRoots[0]!.rootCertPem.trim());
     // loadedIds is for content-issuer routing — TSAs are excluded.
     expect(config.loadedIds.has("realreel")).toBe(true);
     expect(config.loadedIds.has("c2pa-tsa-list")).toBe(false);
@@ -143,7 +150,7 @@ tsa_roots:
   it("accepts a YAML without tsa_roots (backwards-compatible)", async () => {
     // tsa_roots is optional — older / minimal configs without it must
     // still load successfully. sigTst2-bearing manifests will fail
-    // verification (no TSA roots in the trust pool), but legacy
+    // verification (no TSA anchors), but legacy
     // non-sigTst2 manifests are unaffected.
     const yamlPath = await writeYamlFixture(`
 sources:
@@ -203,7 +210,7 @@ tsa_roots:
 
   it("throws on a duplicate tsa_roots id (silent double-bundling guard)", async () => {
     // Without this check, two YAML entries with the same id would both
-    // concatenate their PEMs into trustAnchorsBundle. Harmless at the
+    // concatenate their PEMs into tsaAnchorsPem. Harmless at the
     // crypto layer (cert pool is set-like) but a misconfiguration we
     // want to surface so operators don't accidentally maintain dead
     // entries thinking they were overridden.
@@ -268,7 +275,7 @@ sources:
     verification_profile: c2pa_standard
 `);
     await expect(loadTrustConfig(yamlPath)).rejects.toThrow(
-      /unknown verification_profile 'c2pa_standard'.*expected 'realreel' or 'wrap_parent_only'/,
+      /unknown verification_profile 'c2pa_standard'.*realreel, realreel_web, wrap_parent_only/,
     );
   });
 });

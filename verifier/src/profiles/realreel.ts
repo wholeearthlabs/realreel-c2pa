@@ -1,6 +1,7 @@
 // RealReel verification profile — the single ingestion profile (force-wrap).
 //
-// Every accepted upload's ACTIVE (Stage 2) manifest is RealReel-signed;
+// Every accepted upload's ACTIVE (Stage 2) manifest is RealReel-signed, by an
+// enrolled device or, for uploads made on the website, by the web-signer;
 // verify.ts enforces that before dispatching here, so a raw single-stage
 // foreign-issuer file (e.g. a Pixel capture uploaded directly) is rejected
 // at ingestion. This profile handles the two Stage-1 shapes:
@@ -30,7 +31,9 @@
 // mode has no RealReel key for the parent by construction), and the Stage-2
 // cert is NOT bound to the uploader's JWT. Stage-2 attestation already
 // forces signing with the device's own enrolled key, so a JWT binding would
-// buy nothing and would break legitimate cross-user re-shares. The
+// buy nothing and would break legitimate cross-user re-shares. (An upload
+// signed by the web-signer is the exception: one server key signs for
+// everyone, so its challenge is checked against the JWT's user.) The
 // enrollment-time user_id↔key_id link (read at revoke time, not here) is
 // what abuse tooling maps an offending cert → account by.
 //
@@ -53,6 +56,7 @@ import {
 import {
   classifyStrictValidationStatus,
   enforceActionsAllowlist,
+  enforceClaimVersion,
   enforceFreshCaptureStage1,
   enforceParentBinding,
   enforceParentRevocationStatus,
@@ -70,6 +74,7 @@ import {
   validateAppAttestStructure,
   type AppAttestCryptoInputs,
 } from "../attestation/apple.js";
+import { consumeWebUploadChallenge } from "../attestation/web_upload.js";
 import {
   consumePlayIntegrityForStage,
   hasPlayIntegrityAssertion,
@@ -126,6 +131,10 @@ export interface RealReelVerifyResult {
  *   structural gate, so the network is reached for a proven wrap alone. The
  *   profile judges the returned store's OCSP codes. Absent by default: with
  *   no fetch there is no answer to require.
+ * @param webUserId The user posting an upload signed by the web-signer. Set
+ *   only when the active manifest's source is `realreel_web`. Every check
+ *   stays the same except the last: the manifest's single-use challenge must
+ *   be this user's, in place of a device attestation.
  */
 export async function verifyRealReel(
   storeUnknown: unknown,
@@ -136,6 +145,7 @@ export async function verifyRealReel(
   datastore: VerifierDatastore = postgresAdapter,
   tsaState: TsaState = { hasStamp: false, trusted: false },
   readWithOcsp?: (ocspHosts: readonly string[]) => Promise<ManifestStoreShape>,
+  webUserId?: string,
 ): Promise<RealReelVerifyResult> {
   const store = storeUnknown as ManifestStoreShape;
 
@@ -146,6 +156,7 @@ export async function verifyRealReel(
   // reached with an empty validation_status, so persisted realreel rows are
   // always validation_state 'trusted'.
   classifyStrictValidationStatus(store.validation_status ?? [], store.active_manifest);
+  enforceClaimVersion(store);
 
   // active_manifest is a LABEL string in c2pa-node (0.5.5 through 0.8.0); resolve the object.
   const active = getActiveManifest(store);
@@ -167,14 +178,9 @@ export async function verifyRealReel(
   const { parent: immediateParent } = enforceStage2Parent(store, active);
 
   // Walk PAST any interposed timestamp Update Manifest(s) to the real capture
-  // (no-op on the common never-offline path). Each Update Manifest is
-  // validated en route; per _shared.ts, the interposition can only add a
-  // timestamp, never an edit.
-  const capture = resolveCaptureThroughUpdateManifests(
-    store,
-    immediateParent,
-    resolveTrustSource,
-  );
+  // (no-op on the common never-offline path). Only a manifest that adds nothing
+  // but a timestamp is walked past (see _shared.ts).
+  const capture = resolveCaptureThroughUpdateManifests(store, immediateParent);
 
   // Stage 1 structural rules — issuer-agnostic. A wrap-mode third-party
   // capture (Pixel etc.) must still be a fresh capture with only c2pa.created;
@@ -203,8 +209,8 @@ export async function verifyRealReel(
 
   // Stage 1 network revocation: a third-party capture (Pixel) has no ledger
   // row, so its revocation comes from the vendor's OCSP responder. The store
-  // above was read offline and carries no OCSP codes; this re-read carries
-  // them, so the strict classifier runs on it too (a `revoked` answer lands
+  // above was read offline; this re-read carries the responder's answer, so
+  // the strict classifier runs on it too (a `revoked` answer lands
   // in its validation_status) before the positive answer is required. Last
   // of the structural gates, so the network sees only a proven wrap and a
   // responder outage (retryable) never hides a permanent rejection; still
@@ -212,7 +218,7 @@ export async function verifyRealReel(
   if (captureSource.revocation && readWithOcsp) {
     const online = await readWithOcsp(captureSource.revocation.ocsp_hosts);
     classifyStrictValidationStatus(online.validation_status ?? [], online.active_manifest);
-    enforceParentRevocationStatus(online, capture, captureSource);
+    enforceParentRevocationStatus(store, online, capture, captureSource);
   }
 
   // === Stage 1 (parent, the capture) revocation denylist ===
@@ -260,6 +266,14 @@ export async function verifyRealReel(
       `stage 2 signing key revoked at ${stage2Row.revoked_at}`,
     );
   }
+  // The CA records the web-signer's certificates, and only those, as 'web'.
+  const isWebUpload = webUserId !== undefined;
+  if ((stage2Row.platform === "web") !== isWebUpload) {
+    throw new VerifyError(
+      VerifyErrorCode.ATTESTATION_INVALID,
+      `stage 2 key is recorded as '${stage2Row.platform}' but its certificate is ${isWebUpload ? "the web-signer's" : "a device's"}`,
+    );
+  }
 
   // Gate 3 — bound the claimed signing time by this leaf's ledger-recorded
   // validity window (see cert-validity.ts). Runs here, not in verify.ts,
@@ -272,6 +286,54 @@ export async function verifyRealReel(
     expiresAt: stage2Row.expires_at,
   });
 
+  // Burn Stage 2's single-use challenge LAST — only after every other check
+  // has passed (defeats bit-for-bit replay of the upload manifest).
+  if (isWebUpload) {
+    await consumeWebUploadChallenge(active, webUserId, datastore);
+  } else {
+    await consumeDeviceAttestation(
+      active,
+      stage2Row,
+      attestationRequired,
+      playIntegrityConfig,
+      datastore,
+    );
+  }
+
+  // Derive the per-profile dedup key from the resolved capture + the signed
+  // upload extent. Anchored to the CAPTURE (capture.label, walked past any TSA
+  // Update Manifests above), not the uploaded bytes — so re-uploading the same
+  // capture with any transform collides, while two different video trims don't.
+  // The DB's UNIQUE(user_id, content_hash) turns a collision into the edge
+  // function's DUPLICATE_CONTENT reject. "rrc1" = scheme version, so the hash
+  // input can evolve without silently aliasing old rows.
+  const identity = buildContentIdentity(capture, active);
+  if (identity === null) {
+    // A validated store always labels its manifests; absence is anomalous and
+    // must NOT silently yield a null hash that would bypass dedup.
+    throw new VerifyError(
+      VerifyErrorCode.MANIFEST_MALFORMED,
+      "capture manifest has no label; cannot derive content hash",
+    );
+  }
+  const contentHash = createHash("sha256")
+    .update(`rrc1:${identity}`)
+    .digest("hex");
+
+  return {
+    sanitized: sanitizeManifestStore(storeUnknown, sourceId),
+    contentHash,
+  };
+}
+
+/** Verify the device attestation on Stage 2 and burn its nonce. */
+async function consumeDeviceAttestation(
+  active: ManifestShape,
+  stage2Row: RevocationRow,
+  attestationRequired: boolean,
+  playIntegrityConfig: PlayIntegrityConfig | undefined,
+  datastore: VerifierDatastore,
+): Promise<void> {
   // Resolve the Stage 2 envelope STRUCTURE first (cheap), before any nonce
   // is burned. Stage 2 attestation is the upload-time proof:
   //   * iOS: org.realreel.app_attest — Apple cryptographic chain check.
@@ -286,8 +348,6 @@ export async function verifyRealReel(
     attestationRequired,
   );
 
-  // Burn Stage 2's single-use nonce LAST — only after every other check has
-  // passed (defeats bit-for-bit replay of the upload manifest).
   if (stage2Envelope?.kind === "app_attest") {
     const cryptoInputs = cryptoInputsForRow(stage2Row);
     // iOS App Attest is only meaningful when verified against the
@@ -328,31 +388,6 @@ export async function verifyRealReel(
       datastore,
     );
   }
-
-  // Derive the per-profile dedup key from the resolved capture + the signed
-  // upload extent. Anchored to the CAPTURE (capture.label, walked past any TSA
-  // Update Manifests above), not the uploaded bytes — so re-uploading the same
-  // capture with any transform collides, while two different video trims don't.
-  // The DB's UNIQUE(user_id, content_hash) turns a collision into the edge
-  // function's DUPLICATE_CONTENT reject. "rrc1" = scheme version, so the hash
-  // input can evolve without silently aliasing old rows.
-  const identity = buildContentIdentity(capture, active);
-  if (identity === null) {
-    // A validated store always labels its manifests; absence is anomalous and
-    // must NOT silently yield a null hash that would bypass dedup.
-    throw new VerifyError(
-      VerifyErrorCode.MANIFEST_MALFORMED,
-      "capture manifest has no label; cannot derive content hash",
-    );
-  }
-  const contentHash = createHash("sha256")
-    .update(`rrc1:${identity}`)
-    .digest("hex");
-
-  return {
-    sanitized: sanitizeManifestStore(storeUnknown, sourceId),
-    contentHash,
-  };
 }
 
 /**

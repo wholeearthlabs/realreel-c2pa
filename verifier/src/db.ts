@@ -1,4 +1,4 @@
-// Postgres client + the two RPC functions the verifier ever calls, plus
+// Postgres client + the three RPC functions the verifier ever calls, plus
 // `postgresAdapter` — the default implementation of the verifier's storage
 // ports (src/ports.ts). This module is the reference datastore adapter:
 // verify() injects `postgresAdapter` by default, and an OSS integrator can
@@ -42,7 +42,8 @@ export interface RevocationRow {
    * c2pa-node's signature_info.cert_serial_number byte-for-byte. */
   cert_serial_number: string;
   /** Platform the key was enrolled under: 'ios' | 'android-strongbox' |
-   * 'android-tee'. CHECK-constrained at the table level. Exposed via the
+   * 'android-tee', CHECK-constrained at the table level; or 'web' for the
+   * web-signer's certificates, which have no user_signing_keys row. Exposed via the
    * revocation lookup so the verifier can route per-platform attestation
    * requirements (require app_attest on iOS-signed manifests, require
    * play_integrity on Android-signed manifests). Schema is open to future
@@ -207,6 +208,18 @@ export async function consumeAndRecordAttestation(
   `;
 }
 
+/**
+ * Burn a web upload's challenge for the user it was issued to. Throws a P0001
+ * error starting 'attestation_challenge_unavailable' when it is unknown, already
+ * used or another user's.
+ */
+export async function burnWebUploadChallenge(challenge: string, userId: string): Promise<void> {
+  const sql = getSql();
+  await sql`
+    SELECT public.burn_web_upload_challenge(${challenge}, ${userId}::uuid)
+  `;
+}
+
 /** Test-only: close the connection pool. Useful between vitest runs. */
 export async function closeDbPool(): Promise<void> {
   if (sqlClient !== null) {
@@ -226,5 +239,6 @@ export async function closeDbPool(): Promise<void> {
 export const postgresAdapter: VerifierDatastore = {
   lookup: lookupSigningKeyRevocation,
   burn: consumeAndRecordAttestation,
+  burnWebUpload: burnWebUploadChallenge,
   ping: pingDb,
 };

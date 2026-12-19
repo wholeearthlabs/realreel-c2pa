@@ -12,7 +12,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { Reader } from "@contentauth/c2pa-node";
+import { Context, Reader } from "@contentauth/c2pa-node";
 
 vi.mock("../src/db.js", () => {
   const lookupSigningKeyRevocation = vi.fn();
@@ -51,7 +51,7 @@ describe.skipIf(!NETWORK)("Pixel parent OCSP (network)", () => {
     expect(trustConfig.ocspHosts).toContain("http://c2pa-ocsp.pki.goog");
     const reader = await Reader.fromAsset(
       { buffer: wrapBytes, mimeType: "image/jpeg" },
-      buildVerifierSettings(trustConfig, true),
+      new Context(buildVerifierSettings(trustConfig, true)),
     );
     const store = reader!.json() as unknown as ManifestStoreShape;
     const captureRow = store.validation_results?.ingredientDeltas?.find(

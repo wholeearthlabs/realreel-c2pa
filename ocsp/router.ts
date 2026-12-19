@@ -9,7 +9,7 @@
 //   - request's CertID names the ICA        → the pre-signed response (KV)
 //   - CertID's issuer is the ICA (a leaf)   → relayed to the live leaf-status
 //     responder (../ocsp-leaf/ on Cloud Run) when a forwarder is configured;
-//     unauthorized otherwise (pre-cutover: no v2 leaf carries an OCSP URL yet)
+//     unauthorized otherwise
 //   - any other CertID, or >1 request       → unauthorized (unsigned, RFC 6960 §2.3)
 //   - unparseable request                   → malformedRequest
 //   - KV empty (refresh never ran)          → internalError

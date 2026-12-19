@@ -1,6 +1,6 @@
 import tseslint from 'typescript-eslint';
 
-// trust-core + verifier. `native/` has its own config; the Deno services use
+// trust-core + verifier + web-signer + transcoder. `native/` has its own config; the Deno services use
 // `deno lint` (scripts/lint-deno.sh).
 //
 // Small rule set by necessity, not preference: typescript-eslint can't run on
@@ -41,4 +41,6 @@ export default tseslint.config(
   },
   workspace('trust-core'),
   workspace('verifier'),
+  workspace('web-signer'),
+  workspace('transcoder'),
 );

@@ -440,6 +440,13 @@ export type Stage2Action =
    */
   | { action: 'c2pa.redacted'; parameters: { assertionLabel: string } };
 
+/** Each a concatenated PEM bundle. Both are needed: c2pa-rs never checks a
+ *  timestamp against the signer list, or a signer against the timestamp list. */
+export interface TrustAnchors {
+  signerAnchorsPem: string;
+  tsaAnchorsPem: string;
+}
+
 export interface SignC2PAUploadOptions {
   /** Same as Stage 1 — the server-issued cert chain (leaf + RealReel intermediate) from enrollment. */
   certChainPEM: string;
@@ -521,7 +528,6 @@ export interface SignC2PAUploadOptions {
    * window. iOS embeds an App Attest assertion ({@link AppAttestEnvelope});
    * Android a Play Integrity token ({@link PlayIntegrityEnvelope}). The
    * verifier validates the envelope and burns its single-use nonce.
-   * (Stage-1 capture no longer carries an attestation envelope.)
    */
   attestationEnvelope?: AttestationEnvelope;
 
@@ -546,13 +552,10 @@ export interface SignC2PAUploadOptions {
   tsaUrl?: string;
 
   /**
-   * Concatenated PEM trust pool — content-source CA roots plus TSA roots —
-   * that c2pa-rs consults when it validates the parent ingredient during
-   * this sign. Pass `CLIENT_TRUST_ANCHORS_PEM` from
-   * `@realreel/c2pa-trust-core/trust-anchors`: the generated client
-   * projection of the pool the RealReel verifier loads at boot, so
-   * sign-time ingredient validation asserts trust only for roots the
-   * server trusts publicly.
+   * The roots c2pa-rs checks the parent ingredient against during this sign:
+   * its signer against one list, its timestamp against the other. Pass
+   * `CLIENT_TRUST_ANCHORS` from `@realreel/c2pa-trust-core/trust-anchors`, the
+   * roots the RealReel verifier loads at boot.
    *
    * Why it matters: the validation outcome is RECORDED into the signed
    * `c2pa.ingredient.v3` assertion's `validationResults`. Without anchors
@@ -560,10 +563,11 @@ export interface SignC2PAUploadOptions {
    * `timeStamp.untrusted` for parents that are in fact trusted (RealReel
    * Stage-1 captures, wrap-mode Pixel parents) — a C2PA generator-
    * conformance failure: the CA and TSA Trust Lists must be consulted at
-   * ingest. Trust FAILURES against the pool are still only recorded, never
-   * thrown — an unrecognized parent degrades to recorded-untrusted rather
-   * than blocking the sign, and so does a pool the native c2pa build
-   * cannot load (the sign falls back to anchorless with a warning log).
+   * ingest. Trust FAILURES are still only recorded, never thrown — an
+   * unrecognized parent degrades to recorded-untrusted rather than blocking
+   * the sign. Missing anchors, and ones the native c2pa build cannot load, are
+   * logged and the sign goes ahead without trust verification (no trust codes
+   * recorded).
    *
    * Downstream contract: the verifier ENFORCES these recorded results. It
    * requires the recorded `assertion.dataHash.match` / `bmffHash.match` and
@@ -573,17 +577,8 @@ export interface SignC2PAUploadOptions {
    * original. It rejects any other recorded failure too, except a parent's
    * own `signingCredential.untrusted` or `.expired` when the verifier's pool
    * trusts that parent. The sign itself still never throws on it.
-   *
-   * Pass it consistently (always or never within a process): iOS applies
-   * settings process-globally with merge semantics, so anchors from an
-   * earlier anchored sign can linger and color a later unanchored sign's
-   * recorded results. RealReel's app always passes the bundle.
-   *
-   * Omitted / undefined → ingredient validation runs without trust
-   * verification (no trust codes recorded; pre-cutover manifests recorded
-   * untrusted certs here).
    */
-  trustAnchorsPem?: string;
+  trustAnchors?: TrustAnchors;
 }
 
 export interface SignC2PAUploadResult {
@@ -626,11 +621,10 @@ export interface SignTimestampUpdateManifestOptions {
    */
   tsaUrl: string;
   /**
-   * Same trust pool as {@link SignC2PAUploadOptions.trustAnchorsPem}, for the
-   * parent (Stage-1) manifest this Update Manifest incorporates. Same
-   * record-only semantics; omitted → anchorless validation.
+   * Same as {@link SignC2PAUploadOptions.trustAnchors}, for the parent
+   * (Stage-1) manifest this Update Manifest incorporates.
    */
-  trustAnchorsPem?: string;
+  trustAnchors?: TrustAnchors;
 }
 
 export interface SignTimestampUpdateManifestResult {
@@ -728,7 +722,7 @@ interface NativeModule {
     claimThumbnailPath: string | null;
     attestationEnvelope: AttestationEnvelope | null;
     tsaUrl: string | null;
-    trustAnchorsPem: string | null;
+    trustAnchors: TrustAnchors | null;
   }): Promise<SignC2PAUploadResult>;
   /**
    * Offline-queue drain. Wraps a queued Stage-1 capture in a C2PA Update
@@ -743,7 +737,7 @@ interface NativeModule {
     parentMediaPath: string;
     certChainPEM: string;
     tsaUrl: string;
-    trustAnchorsPem: string | null;
+    trustAnchors: TrustAnchors | null;
   }): Promise<SignTimestampUpdateManifestResult>;
   /**
    * Overwrite an existing MediaLibrary asset's bytes in place with the file at
@@ -843,8 +837,7 @@ export const PhotoAttest = {
    * server-issued single-use challenge. The returned assertion is embedded
    * into the upload C2PA manifest as `org.realreel.app_attest` (iOS) so the
    * verifier can prove the signing event came from an unmodified RealReel
-   * app on a hardware-attested device. (Capture no longer embeds attestation;
-   * the name is retained for the existing native bridge entry point.)
+   * app on a hardware-attested device.
    *
    * iOS: produces a CBOR-encoded `DCAppAttestService.generateAssertion`
    * blob. Local Secure-Enclave operation, no network required.
@@ -1001,7 +994,7 @@ export const PhotoAttest = {
           : normalizeMediaPath(options.claimThumbnailPath),
       attestationEnvelope: options.attestationEnvelope ?? null,
       tsaUrl: options.tsaUrl ?? null,
-      trustAnchorsPem: options.trustAnchorsPem ?? null,
+      trustAnchors: options.trustAnchors ?? null,
     }),
 
   /**
@@ -1024,7 +1017,7 @@ export const PhotoAttest = {
       parentMediaPath: normalizeMediaPath(options.parentMediaPath),
       certChainPEM: options.certChainPEM,
       tsaUrl: options.tsaUrl,
-      trustAnchorsPem: options.trustAnchorsPem ?? null,
+      trustAnchors: options.trustAnchors ?? null,
     }),
 
   /**

@@ -4,6 +4,8 @@
 // the same structural logic so they can't disagree.
 
 import type { ManifestShape, ManifestStoreShape } from "../shapes/manifest.js";
+import { findTrustedIssuer } from "../trust-list/trusted-issuers.js";
+import { findDisallowedActions } from "./actions.js";
 
 /** Result of a successful parent-ingredient resolution. */
 export interface ParentResolution {
@@ -149,15 +151,15 @@ export function requireFreshCapture(
 export const APP_ATTEST_LABEL = "org.realreel.app_attest";
 export const PLAY_INTEGRITY_LABEL = "org.realreel.play_integrity";
 
-/** Assertion label for a post-hoc RFC 3161 timestamp carried by an Update
- * Manifest (C2PA §11.2 / §10.3.2.5.4): a `HashMap<manifest_urn, token>` keyed
- * by the manifest whose COSE signature each token stamps.
- *
- * RealReel's offline TSA-drain produces exactly this — an Update Manifest
- * interposed between Stage-2 (upload) and Stage-1 (capture) carrying a trusted
- * timestamp over the Stage-1 signature, acquired when the device came back
- * online. Distinct from the inline `sigTst2` an ONLINE capture embeds in its
- * COSE unprotected HEADER — that is not an assertion and never appears here. */
+/** The web-signer's counterpart: `{ challenge }`, the single-use challenge the
+ * verifier burns when an upload made on the website is posted. */
+export const WEB_UPLOAD_LABEL = "org.realreel.web_upload";
+
+/** Assertion label for an RFC 3161 timestamp of another manifest's signature
+ * (C2PA 2.5 §16.7.2): a map of manifest label to token. Two manifests carry
+ * one: the Update Manifest the app adds to an offline capture once it is back
+ * online, and an upload whose capture had no timestamp. The `sigTst2` a capture
+ * fetches while signing is in its COSE header instead. */
 export const TIMESTAMP_ASSERTION_LABEL = "c2pa.time-stamp";
 
 /** Assertion label for capture/upload metadata (EXIF, QuickTime) serialized as
@@ -169,25 +171,30 @@ export const METADATA_ASSERTION_LABEL = "c2pa.metadata";
 export const LEGACY_EXIF_ASSERTION_LABEL = "stds.exif";
 export const LEGACY_IPTC_ASSERTION_LABEL = "stds.iptc";
 
+/** c2pa-rs adds `c2pa.opened` for the parent. */
+const UPDATE_MANIFEST_ALLOWED_ACTIONS: ReadonlySet<string> = new Set(["c2pa.opened"]);
+
 /**
- * True iff `manifest` is an interposed timestamp Update Manifest: it carries a
- * `c2pa.time-stamp` assertion AND declares at least one upstream ingredient (so
- * it is not a fresh capture). RealReel's drain emits these between Stage-2 and
- * the Stage-1 capture; the verifier walks past them (validating each) to reach
- * the capture for the fresh-capture + action-allowlist + revocation gates.
+ * Whether `manifest` only timestamps the capture beneath it, as the Update
+ * Manifest the app adds to an offline capture does. Callers step past one to
+ * the capture; anything else is judged as the capture itself, and refused as an
+ * edit because it has an ingredient.
  *
- * The ingredient requirement keeps a fresh capture from ever being mistaken
- * for an Update Manifest — a capture has no upstream ingredient. (An online
- * capture also carries its timestamp in the COSE sigTst2 header, not as a
- * `c2pa.time-stamp` assertion, so it is doubly safe from misfire.)
+ * An upload can carry a timestamp of its capture too, and c2pa-rs's JSON leaves
+ * out the hash assertions that would tell the two apart. So this asks for all an
+ * Update Manifest is: no action but `c2pa.opened`, one `parentOf` ingredient, a
+ * phone's RealReel certificate, and no RealReel assertion.
  */
 export function isTimestampUpdateManifest(manifest: ManifestShape): boolean {
-  // `a?.` — a null assertion entry (unvalidated reader JSON) is not a
-  // timestamp, and must not throw out of a policy the client gate runs
-  // under a no-throw contract.
-  const hasTimestamp = (manifest.assertions ?? []).some(
-    (a) => a?.label === TIMESTAMP_ASSERTION_LABEL,
+  // The gate must not throw on a malformed entry.
+  const labels = (manifest.assertions ?? []).map((a) => a?.label);
+  const ingredients = manifest.ingredients ?? [];
+  return (
+    labels.includes(TIMESTAMP_ASSERTION_LABEL) &&
+    !labels.some((label) => typeof label === "string" && label.startsWith("org.realreel.")) &&
+    ingredients.length === 1 &&
+    ingredients[0]?.relationship === "parentOf" &&
+    findDisallowedActions(manifest, UPDATE_MANIFEST_ALLOWED_ACTIONS) === null &&
+    findTrustedIssuer(manifest)?.id === "realreel"
   );
-  if (!hasTimestamp) return false;
-  return (manifest.ingredients ?? []).length > 0;
 }

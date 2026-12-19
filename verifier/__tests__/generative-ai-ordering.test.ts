@@ -11,8 +11,7 @@ const { readerJson } = vi.hoisted(() => ({ readerJson: vi.fn() }));
 
 vi.mock("@contentauth/c2pa-node", () => ({
   Reader: { fromAsset: vi.fn(async () => ({ json: readerJson })) },
-  createTrustSettings: () => ({}),
-  settingsToJson: () => "{}",
+  Context: class {},
 }));
 
 vi.mock("../src/db.js", () => {

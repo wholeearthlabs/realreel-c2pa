@@ -3,6 +3,7 @@
     "pkijs": "npm:pkijs@3.4.1",
     "asn1js": "npm:asn1js@3.0.10",
     "cbor-x": "npm:cbor-x@1.6.6",
+    "jose": "npm:jose@6.3.1",
     "@noble/curves/nist.js": "npm:@noble/curves@2.4.0/nist.js",
     "@supabase/supabase-js": "npm:@supabase/supabase-js@2.103.3",
     "@sentry/deno": "npm:@sentry/deno@8.55.0",

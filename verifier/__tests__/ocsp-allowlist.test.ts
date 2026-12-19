@@ -12,17 +12,17 @@
 import { describe, it, expect } from "vitest";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { Reader } from "@contentauth/c2pa-node";
+import { Context, Reader } from "@contentauth/c2pa-node";
 
-import { buildVerifierSettings } from "../src/verify.js";
+import { buildVerifierSettings, type EngineSettings } from "../src/verify.js";
 import { loadTrustConfig } from "../src/trust/loader.js";
 import type { ManifestStoreShape } from "../src/c2pa-shape.js";
 
 const trustConfig = await loadTrustConfig(resolve(import.meta.dirname, "../trust-sources.yaml"));
 const pixelBytes = await readFile(resolve(import.meta.dirname, "fixtures/pixel-og.jpg"));
 
-async function read(settings: string): Promise<ManifestStoreShape> {
-  const reader = await Reader.fromAsset({ buffer: pixelBytes, mimeType: "image/jpeg" }, settings);
+async function read(settings: EngineSettings): Promise<ManifestStoreShape> {
+  const reader = await Reader.fromAsset({ buffer: pixelBytes, mimeType: "image/jpeg" }, new Context(settings));
   expect(reader).not.toBeNull();
   return reader!.json() as unknown as ManifestStoreShape;
 }
@@ -47,7 +47,6 @@ describe("c2pa-rs host allow-list (hermetic)", () => {
   });
 
   it("with network revocation off, the only OCSP code is the informational skipped", async () => {
-    // c2pa-rs 0.91 says so explicitly; no fetch-originated answer appears.
     const store = await read(buildVerifierSettings(trustConfig));
     expect(ocspCodes(store)).toEqual(["signingCredential.ocsp.skipped"]);
     expect(codes(store, "informational")).toContain("signingCredential.ocsp.skipped");

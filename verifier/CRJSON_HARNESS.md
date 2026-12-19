@@ -36,7 +36,7 @@ c2pa-node exposes neither c2pa-rs's crJSON serializer nor a validation-time over
 - **c2patool** produces the crJSON, fed the same settings document `verify.ts` builds (`buildVerifierSettings` with the supplied anchors — shared code, not a reimplementation).
 - **The verifier's own engine** (`engine-probe.ts`) validates the same asset with the same settings at the same instant, and its validation results are compared status by status against the crJSON's. A difference is a failed run (exit 5), not a footnote.
 
-c2pa-rs keeps one anchor pool for claim-signing and TSA certificates, so the two supplied lists are concatenated into it. A root on the TSA list is therefore an acceptable claim-signing anchor to the engine — Google's C2PA root is on the official TSA list — and scoping each anchor's role stays the policy layer's job (`trust/types.ts`).
+The two supplied lists load as separate anchors, for claim signers and for timestamps. c2pa-rs checks each certificate against its own kind alone, so a root has to be on both lists to vouch for both (Google's C2PA root signs cameras and timestamps, and is on both). Which source a signer belongs to stays the policy layer's job (`trust/types.ts`).
 
 ## Validation time
 
@@ -58,18 +58,18 @@ The harness's validator and the verifier's engine must stay on the same c2pa-rs 
 
 | Component | Version | c2pa-rs |
 |---|---|---|
-| `@contentauth/c2pa-node` (this verifier's engine) | 0.9.10 | 0.91.3 |
-| `c2patool` (harness crJSON serializer) | 0.28.2 | 0.91.2 |
-| `c2pa-swift` / `c2pa-android` (device gate + signer) | 0.0.14 | 0.91.2 |
+| `@contentauth/c2pa-node` (this verifier's engine) | 0.12.4 | 0.92.4 |
+| `c2patool` (harness crJSON serializer) | 0.29.1 | 0.92.8 |
+| `c2pa-swift` (iOS device gate + signer) | 0.1.0 | 0.92.0 |
+| `c2pa-android` (Android device gate + signer) | 0.1.2 | 0.92.2 |
 
-An engine bump also runs the opt-in live OCSP suite (`OCSP_NETWORK_TESTS=1 npx vitest run verify-ocsp-network`) and rechecks `sdk/src/crypto/cose/ocsp.rs` at the new c2pa-rs tag: the parent revocation gate counts a `notRevoked` only under the `url` `OCSP_RESPONSE`, which c2pa-rs gives a fetched answer and not a stapled one.
+An engine bump also runs the opt-in live OCSP suite (`OCSP_NETWORK_TESTS=1 npx vitest run verify-ocsp-network`) and rechecks `sdk/src/crypto/cose/ocsp.rs` at the new c2pa-rs tag: the parent revocation gate counts a `notRevoked` only when the offline read didn't report it, which holds while c2pa-rs judges a stapled response the same way with OCSP fetch off.
 
-## Known crJSON deviations of c2patool 0.28.2
+## Known crJSON deviations of c2patool 0.29.1
 
 None of these touch the status codes:
 
 - Each manifest carries `isUpdateManifest` and `isCompressedManifest`, required by the crJSON schema that follows 2.4 (c2pa-rs #2185) but not allowed by 2.4's closed manifest object. The schema tests excuse exactly these two properties.
 - Serialization fails outright on an ingredient assertion that breaks the CDDL co-presence rule (spec §3.6.1 wants `{}` for that assertion).
-- The `c2pa.time-stamp` DER token is emitted as an integer array rather than a `b64'` string (spec §3.6.3 Table 1 — visible in the `realreel-drained@devices` golden).
 
 Inside `validationResults`, c2pa-rs stamps `specVersion: "2.3.0"` — a constant in its crJSON serializer (`CRJSON_SPEC_VERSION`, unchanged on main), i.e. the validator's own statement of the spec it validates against. The harness does not rewrite it; a test pins it so a change is noticed.

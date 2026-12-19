@@ -20,8 +20,10 @@
 #      verifier-specific policy fields below.
 #   3. Commit the root PEM at trust-sources/<id>/root.pem.
 #   4. Set verification_profile:
-#        - `realreel`         — eligible to sign Stage 2 (active manifest).
-#                               The only profile dispatched at ingestion.
+#        - `realreel`         — eligible to sign captures and Stage 2 (the
+#                               active manifest), with a device's key.
+#        - `realreel_web`     — eligible to sign Stage 2 only, as the
+#                               web-signer.
 #        - `wrap_parent_only` — trusted ONLY as a Stage 1 parent inside a
 #                               RealReel-wrapped upload. A raw single-stage
 #                               upload chained to this root is rejected at
@@ -37,7 +39,7 @@
 #      whose responder gave no answer is rejected
 #      (retryable). Leave the block out for sources revoked through the
 #      issued-certificates ledger (the RealReel hierarchy; the loader
-#      refuses it on a `realreel` profile).
+#      allows it only on `wrap_parent_only`).
 #   6. Regenerate the client's copy of this pool — `npm run
 #      codegen:trust-anchors` in trust-core/ — and commit the result
 #      (the app passes it to photo-attest so sign-time ingredient
@@ -56,9 +58,8 @@
 # Today: RealReel, Google Pixel and ProofMode. Most phones don't sign with C2PA yet; as more
 # cameras ship native C2PA, add their root here (see "To add a source" above).
 sources:
-  # The `issuerMatch` used by identifyTrustSource() no longer
-  # lives in this file — it's joined by `id` against TRUSTED_ISSUERS in
-  # @realreel/c2pa-trust-core. To add a new trusted source: register the
+  # identifyTrustSource()'s `issuerMatch` is joined by `id` from
+  # TRUSTED_ISSUERS in @realreel/c2pa-trust-core. To add a new trusted source: register the
   # entry in trust-core/src/trust-list/trusted-issuers.ts
   # FIRST, then add the per-source server policy below.
 
@@ -78,6 +79,16 @@ sources:
       https://pki.realreel.xyz.
     root_cert: trust-sources/realreel/realreel-c2pa-root.pem
     verification_profile: realreel
+
+  - id: realreel-web
+    name: RealReel Web
+    description: |
+      Uploads made on the RealReel website and signed by the web-signer, a
+      server. It signs only Stage 2, around a capture from one of the cameras
+      here. Same hierarchy as `realreel`; its certificates are recorded in
+      the issued-certificates ledger, which is also how they are revoked.
+    root_cert: trust-sources/realreel/realreel-c2pa-root.pem
+    verification_profile: realreel_web
 
   - id: pixel
     name: Google Pixel
@@ -126,30 +137,28 @@ sources:
 # no lockstep with TRUSTED_ISSUERS in
 # @realreel/c2pa-trust-core.
 #
-# The loader concatenates these PEMs into the SAME `trustAnchorsBundle`
-# that becomes c2pa-node's single settings.trust.anchors[] entry. c2pa-rs uses
-# one trust pool for both signing-cert and TSA validation, so this is
-# the correct destination.
+# verify.ts loads these as c2pa-rs's `tsa` anchors and the roots above as its
+# `manifest` anchors. A timestamp counts only against the first kind and a signer
+# only against the second, so a root here never vouches for a signer.
 #
 # To rotate / update: replace the PEM file. To add a new TSA root: add
 # an entry below + commit the PEM. Either way, regenerate the client
 # bundle afterwards (`npm run codegen:trust-anchors` in trust-core/) —
-# TSA roots are part of the pool the client records ingredient
-# validation against.
+# the client records ingredient validation against these roots too.
 tsa_roots:
   - id: c2pa-tsa-list
-    name: C2PA TSA Trust List (incoming-validation only today)
+    name: C2PA TSA Trust List
     description: |
       The C2PA Conformance Programme's curated list of trusted RFC 3161
       Time-Stamp Authorities. Vendored byte-for-byte from upstream so a
       diff against the source is trivial to audit:
       https://github.com/c2pa-org/conformance-public/blob/main/trust-list/C2PA-TSA-TRUST-LIST.pem
-      (snapshot taken 2026-10-29).
+      (snapshot taken 2026-12-18).
 
       Includes: Google C2PA (Core + Pixel TSAs), DigiCert RSA4096/ECC
       P384 Root for C2PA G1, SSL.com C2PA RSA/ECC Root CA 2025, Trufo,
       Tauth, Irdeto, vivo, Huawei, Huanyu, Snowball, Encypher, TrustAsia,
-      Castlabs, NETLOCK.
+      Castlabs, NETLOCK, Samsung.
 
       Maintenance: the weekly audit-tsa-list workflow opens an issue when
       upstream changes; the refresh itself is manual (fetch, diff-to-audit,
@@ -168,63 +177,45 @@ tsa_roots:
       We keep the verbatim upstream form here because byte-identical
       mirroring is more valuable than c2patool ergonomics.
 
-      Used today for: validating sigTst2 tokens that arrive embedded in
-      manifests we receive but didn't sign (e.g. wrap-mode Pixel
-      parents — Pixel's Stage 1 carries its own sigTst2 timestamped by
-      Google's C2PA TSA whose root lives in this list). Both the
-      server-side verifier AND the client consult it: the client passes
-      the generated trust-core bundle (which includes this file) into
-      photo-attest at Stage-2 sign time, so the parent-ingredient
-      validation c2pa-rs records into the signed manifest sees the same
-      TSA pool.
-
-      NOT yet used for: validating sigTst2 tokens our own client emits.
-      We attempted to wire our client to SSL.com's free C2PA-conformant
-      TSA (api.c2patool.io) which IS on this list, but it returns
-      tokens missing the SSL.com C2PA TSA ICA E1 intermediate which
-      isn't published anywhere we can discover. Reopen when SSL.com
-      fixes their chain or when another free C2PA-conformant TSA
-      becomes available. See the app's TSA client header comment for
-      context.
+      Used for:
+        - Timestamps on captures we receive but didn't sign: Pixel's
+          Stage 1 is stamped by Google's C2PA TSA.
+        - Timestamps on what the web-signer signs, which asks SSL.com's
+          C2PA service (https://ts-c2pa.ssl.com/ecc) first.
+      The client consults it too: the client passes the generated
+      trust-core bundle (which includes this file) into photo-attest at
+      Stage-2 sign time, so the parent-ingredient validation c2pa-rs
+      records into the signed manifest sees the same list.
     root_cert: trust-sources/c2pa-tsa/c2pa-tsa-trust-list.pem
 
-  - id: c2pa-tsa-fallback
-    name: General-purpose TSA roots (used for our own emitted timestamps)
+  - id: digicert-tsa
+    name: DigiCert Trusted Root G4
     description: |
-      Despite the "-fallback" id (kept stable; this dir was originally
-      conceived as a degraded-mode backstop to a C2PA-conformant
-      primary), these are CURRENTLY the roots anchoring all sigTst2
-      tokens our client emits. We use DigiCert + SSL.com general-
-      purpose TSAs because no free C2PA-conformant TSA has a working
-      end-to-end chain today.
+      Anchors http://timestamp.digicert.com: the app's first choice, and
+      the web-signer's backup when SSL.com's C2PA service is down.
 
-      Bundled roots:
-        - DigiCert Trusted Root G4
-          → anchors http://timestamp.digicert.com (PRIMARY in the app's TSA client)
-        - SSL.com Root Certification Authority RSA
-          → anchors http://ts.ssl.com (FALLBACK in the app's TSA client)
+      Not on the C2PA TSA Trust List, so validators that use only that
+      list read these timestamps as untrusted. The app and the web-signer
+      record them as trusted when they sign over a capture that carries
+      one. They have to: without a timestamp it trusts, a signer judges the
+      capture's certificate by today's date, and the verifier refuses an
+      offline capture recorded as untrusted.
 
-      Trade-off: assets timestamped by these TSAs are valid under OUR
-      verifier (we control this trust pool) but third-party C2PA
-      verifiers (Content Credentials Verify, etc.) won't trust them
-      because the chains terminate in general-purpose roots, not C2PA-
-      program-specific roots. Acceptable today because no third party
-      validates RealReel content. Revisit when api.c2patool.io's chain
-      is complete or when another free C2PA-conformant endpoint
-      appears.
+      Maintenance: rotate when DigiCert publishes a new root (valid
+      through 2038).
+    root_cert: trust-sources/c2pa-tsa-fallback/digicert-trusted-root-g4.pem
 
-      The app's TSA client emits a Sentry warning whenever the SSL.com
-      fallback chain engages so we can monitor DigiCert health.
+  - id: c2pa-tsa-fallback
+    name: SSL.com Root Certification Authority RSA
+    description: |
+      Anchors http://ts.ssl.com, SSL.com's general-purpose TSA: the app's
+      FALLBACK when DigiCert is down. The app's TSA client emits a Sentry
+      warning whenever it engages. Not on the C2PA TSA Trust List; don't
+      confuse it with SSL.com's C2PA service, whose root is.
 
-      Maintenance: rotate when DigiCert or SSL.com publishes new roots
-      (both currently valid through ~2038-2041).
+      Remove it only once no supported app version stamps with
+      ts.ssl.com, or uploads that do are rejected.
+
+      Maintenance: rotate when SSL.com publishes a new root (valid
+      through 2041).
     root_cert: trust-sources/c2pa-tsa-fallback/fallback-tsa-roots.pem
-    # Excluded from the generated CLIENT bundle: these roots are this
-    # verifier's PRIVATE acceptance policy for our own general-purpose
-    # sigTst2 tokens. The client bundle feeds the generator's RECORDED
-    # ingredient validation — a conformance-visible artifact that must not
-    # assert timeStamp.trusted for TSAs off the C2PA TSA Trust List. The
-    # client instead records these stamps as untrusted (honest: real
-    # timestamp, non-program TSA); the verifier still accepts them via
-    # this entry.
-    client_bundle: false

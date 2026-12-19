@@ -6,15 +6,14 @@ import { describe, it, expect } from "vitest";
 import { readFile, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { Reader } from "@contentauth/c2pa-node";
+import { Context, Reader } from "@contentauth/c2pa-node";
 
-import { buildVerifierSettings, C2PA_SIGNING_EKU_OIDS } from "../src/verify.js";
+import { buildVerifierSettings } from "../src/verify.js";
 import { loadTrustConfig } from "../src/trust/loader.js";
 import { fixturePresent } from "./harness/_support.js";
 
 const fixturesDir = resolve(import.meta.dirname, "fixtures");
 const capture = resolve(fixturesDir, "c2pa-eku-capture.jpg");
-const nativeDir = resolve(import.meta.dirname, "../../native");
 
 // LFS-pulled fixtures may be pointer stubs (no `git lfs pull`) — skip then.
 const fixtureExists = await fixturePresent("c2pa-eku-capture.jpg");
@@ -38,7 +37,7 @@ describe("signing-cert EKUs", () => {
       const settings = buildVerifierSettings(await loadTrustConfig(yamlPath));
       const reader = await Reader.fromAsset(
         { buffer: await readFile(capture), mimeType: "image/jpeg" },
-        settings,
+        new Context(settings),
       );
       const store = reader!.json() as unknown as {
         validation_status?: { code: string }[];
@@ -51,14 +50,5 @@ describe("signing-cert EKUs", () => {
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }
-  });
-
-  it.each([
-    ["android", "android/src/main/java/expo/modules/photoattest/PhotoAttestModule.kt"],
-    ["ios", "ios/PhotoAttestModule.swift"],
-  ])("photo-attest %s carries the same list", async (_, path) => {
-    const source = await readFile(resolve(nativeDir, path), "utf-8");
-    const oids = /"trust_config":"([^"]*)"/.exec(source)?.[1]?.split("\\n").filter(Boolean);
-    expect(oids).toEqual(C2PA_SIGNING_EKU_OIDS);
   });
 });

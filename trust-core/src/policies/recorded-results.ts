@@ -5,9 +5,9 @@
 // recorded report already lists it, so a parent failure the signer recorded
 // never reaches the strict classifier. This recovers those failures.
 //
-// The signer's trust pool is narrower than the verifier's, so a recorded
-// `signingCredential.untrusted` or `.expired` can be a false alarm. When the
-// verifier's own pool trusts the parent's chain, c2pa-rs reports
+// Older app versions sign with a narrower trust pool than the verifier's, so a
+// recorded `signingCredential.untrusted` or `.expired` can be a false alarm. When
+// the verifier's own pool trusts the parent's chain, c2pa-rs reports
 // `signingCredential.trusted` for it (unsuppressed, since the record
 // disagrees), and that clears those two codes on the parent's own entries.
 

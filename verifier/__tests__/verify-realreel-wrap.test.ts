@@ -23,14 +23,14 @@
 //      profile). A Pixel parent under a RealReel Stage 2 is accepted.
 //   2. The Pixel parent is validated by c2pa-node's chain check + the
 //      issuer-agnostic Stage-1 structural rules; no separate wrap branch.
-//   3. Stage 1 cert IS looked up now — but only for the revocation denylist.
+//   3. Stage 1 cert IS looked up — but only for the revocation denylist.
 //      In wrap mode the Pixel parent was never enrolled, so
 //      that lookup returns null and is skipped; the capturer's user_id is
 //      never bound (cross-user preserved). lookupSigningKeyRevocation is
 //      called for both stages.
 //   4. Stage 2 still runs full validation (cert lookup, revocation,
-//      attestation in lenient mode). The user_id == JWT binding was dropped
-//      — the verifier is user-anonymous.
+//      attestation in lenient mode). The key's user_id isn't compared with the
+//      JWT's — the verifier is user-anonymous.
 //   5. Sanitized output carries both manifests; trust_source =
 //      "realreel"; parent_label resolves to the Pixel-signed Stage 1
 //      manifest.
@@ -78,9 +78,9 @@ vi.mock("../src/db.js", () => {
   };
 });
 
-import { Reader } from "@contentauth/c2pa-node";
+import { type Context, Reader } from "@contentauth/c2pa-node";
 
-import { verify } from "../src/verify.js";
+import { verify, type EngineSettings } from "../src/verify.js";
 import { loadTrustConfig } from "../src/trust/loader.js";
 import { identifyTrustSource } from "../src/trust/dispatcher.js";
 import { lookupSigningKeyRevocation } from "../src/db.js";
@@ -340,9 +340,6 @@ describe.skipIf(!fixtureExists)(
     });
 
     it("accepts when Stage 2's key belongs to a different user_id (verifier is user-anonymous)", async () => {
-      // The user_id == JWT binding was dropped. A Stage 2 key
-      // whose recorded owner differs from expectedUserId is accepted — the
-      // previous UNTRUSTED_ISSUER rejection no longer fires.
       mockWrapKeys(defaultStage2Row({ userId: "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb" }));
 
       const result = await verify({
@@ -443,7 +440,7 @@ describe.skipIf(!fixtureExists)(
     });
 
     const ocspFetchOf = (call: unknown[]) =>
-      (JSON.parse(call[1] as string) as { verify: { ocsp_fetch: boolean } }).verify.ocsp_fetch;
+      (call[1] as Context).settings!.verify!.ocspFetch;
 
     it("a Pixel wrap: the offline read first, the OCSP read second", async () => {
       await verify({
@@ -470,8 +467,7 @@ describe.skipIf(!fixtureExists)(
         networkRevocation: true,
       }).catch(() => undefined);
       const hostsOf = (call: unknown[]) =>
-        (JSON.parse(call[1] as string) as { core: { allowed_network_hosts: string[] } }).core
-          .allowed_network_hosts;
+        ((call[1] as Context).settings as EngineSettings).core.allowedNetworkHosts;
       expect(hostsOf(fromAsset.mock.calls[1]!)).toEqual(["http://ocsp.invalid"]);
     });
 
