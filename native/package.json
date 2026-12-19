@@ -71,7 +71,7 @@
     "expo-module-scripts": "~56.0.0",
     "expo-modules-core": "~58.2.1",
     "typescript": "~7.0.2",
-    "vite": "^8.4.1",
+    "vite": "^8.4.4",
     "vitest": "^5.1.2"
   }
 }
