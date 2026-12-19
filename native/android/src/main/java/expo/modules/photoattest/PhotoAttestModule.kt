@@ -1819,9 +1819,9 @@ class PhotoAttestModule : Module() {
     const val BUILDER_SETTINGS_JSON =
       """"created_assertion_labels":["c2pa.actions","c2pa.ingredient","c2pa.thumbnail.claim","c2pa.thumbnail.ingredient","c2pa.time-stamp","c2pa.metadata","org.realreel.capture","org.realreel.upload","org.realreel.play_integrity","org.realreel.app_attest"],"actions":{"all_actions_included":true}"""
 
-    // One request per timestamp service. c2pa-rs's default is three of up to 10 s
-    // each, which would hold up a capture's save on a bad connection. The app
-    // tries a second service, then queues the capture for the drain.
+    // One request per timestamp. c2pa-rs's default is three of up to 10 s each,
+    // which would hold up a capture's save on a bad connection. The app tries a
+    // second service, then queues the capture for the drain.
     const val CORE_SETTINGS_JSON = """"core":{"time_stamp_request_attempts":1}"""
 
     const val SIGN_SETTINGS_JSON =
@@ -1887,7 +1887,7 @@ class PhotoAttestModule : Module() {
           .put("verify_timestamp_trust", true)
         settings.updateFromString(json.toString(), "json")
         // c2pa-rs adds anchors without reading them, but checks the ones it holds
-        // on every update. This one makes an unreadable list throw.
+        // on every update. This one makes a list that isn't valid PEM throw.
         settings.updateFromString("{}", "json")
         return settings
       } catch (e: Exception) {
