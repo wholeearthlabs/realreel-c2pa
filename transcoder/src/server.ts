@@ -114,7 +114,18 @@ async function handle(req: Http2ServerRequest, res: Http2ServerResponse): Promis
 export function buildServer(): Http2Server {
   const server = createServer(
     { settings: { initialWindowSize: WINDOW_BYTES } },
-    (req, res) => void handle(req, res),
+    (req, res) => {
+      // The temp folder couldn't be made or deleted. Unhandled, that would end
+      // the process, and with it every other request's encode.
+      handle(req, res).catch((e: unknown) => {
+        const error = String(e);
+        console.error(JSON.stringify({ severity: "ERROR", message: `${req.method} ${req.url}: ${error}` }));
+        if (res.headersSent) return;
+        req.resume();
+        const failure: Failure = { error: error.slice(0, 1000) };
+        res.writeHead(500, { "x-result": encodeHeader(failure) }).end();
+      });
+    },
   );
   server.on("session", (session) => session.setLocalWindowSize(WINDOW_BYTES));
   return server;
