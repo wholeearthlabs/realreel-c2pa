@@ -250,6 +250,54 @@ describe("findRecordedBindingViolation", () => {
     ).toMatchObject({ reason: "binding_failure" });
   });
 
+  it("judges the upload's own check of a capture timestamped later", () => {
+    const store = (
+      upload: ValidationResultsBucketsShape,
+    ): ManifestStoreShape => ({
+      active_manifest: "urn:c2pa:upload",
+      manifests: {
+        "urn:c2pa:upload": {
+          label: "urn:c2pa:upload",
+          ingredients: [
+            {
+              active_manifest: "urn:c2pa:um",
+              relationship: "parentOf",
+              validation_results: { activeManifest: upload },
+            },
+          ],
+        },
+        "urn:c2pa:um": {
+          label: "urn:c2pa:um",
+          assertions: [{ label: "c2pa.time-stamp" }],
+          ingredients: [
+            {
+              active_manifest: CAPTURE_LABEL,
+              relationship: "parentOf",
+              validation_results: {
+                activeManifest: {
+                  success: [{ code: "assertion.dataHash.match" }],
+                },
+              },
+            },
+          ],
+        },
+        [CAPTURE_LABEL]: capture(),
+      },
+    });
+    expect(
+      findRecordedBindingViolation(
+        store({ failure: [{ code: "assertion.dataHash.mismatch" }] }),
+        CAPTURE_LABEL,
+      ),
+    ).toMatchObject({ reason: "binding_failure" });
+    expect(
+      findRecordedBindingViolation(
+        store({ success: [{ code: "assertion.hashedURI.match" }] }),
+        CAPTURE_LABEL,
+      ),
+    ).toBeNull();
+  });
+
   it("fails closed when nothing references the capture at all", () => {
     const store: ManifestStoreShape = {
       manifests: { [CAPTURE_LABEL]: capture() },

@@ -129,15 +129,16 @@ export type RecordedBindingViolation =
 /**
  * Judge the SIGN-TIME binding verdict recorded for the capture manifest.
  *
- * Scans every manifest's ingredients for entries referencing the capture's
- * label — the Stage-2 parentOf entry in the common shape; the Update
- * Manifest's entry in the offline-TSA-drained chain (an UM carries no
- * binding of its own, so the capture reference is what matters). Every
- * referencing entry must carry a report with at least one positive binding
- * proof (`assertion.*Hash.match`, any family — the genuine SDK picks the
- * family; requiring a specific one buys nothing against a hostile build and
- * would hard-reject e.g. BMFF stills) and no binding failure. First
- * violation wins.
+ * The capture is checked against its bytes each time a manifest is signed over
+ * it: by the upload in the common shape, by the Update Manifest and then the
+ * upload for a capture timestamped later. The upload's check is then recorded
+ * on its entry for the Update Manifest. So no entry for the capture, or for a
+ * manifest made from it, may record a binding failure.
+ *
+ * Every entry for the capture itself must also carry at least one positive
+ * binding proof (`assertion.*Hash.match`, any family — the genuine SDK picks
+ * the family; requiring a specific one buys nothing against a hostile build and
+ * would hard-reject e.g. BMFF stills). First violation wins.
  *
  * Pure judgment — callers map violations onto their error domain (server:
  * PARENT_BINDING_FAILED). See the known-limitation note above.
@@ -146,23 +147,41 @@ export function findRecordedBindingViolation(
   store: ManifestStoreShape,
   captureLabel: string,
 ): RecordedBindingViolation | null {
-  const referencingEntries: IngredientShape[] = [];
-  for (const manifest of Object.values(store.manifests ?? {})) {
+  const captureEntries: IngredientShape[] = [];
+  const checkedLabels = new Set([captureLabel]);
+  for (const [label, manifest] of Object.entries(store.manifests ?? {})) {
     for (const ingredient of manifest.ingredients ?? []) {
       if (ingredient.active_manifest === captureLabel) {
-        referencingEntries.push(ingredient);
+        captureEntries.push(ingredient);
+        checkedLabels.add(label);
       }
     }
   }
 
-  if (referencingEntries.length === 0) {
+  if (captureEntries.length === 0) {
     return {
       reason: "no_recorded_results",
       detail: `no ingredient entry references capture '${captureLabel}'`,
     };
   }
 
-  for (const entry of referencingEntries) {
+  for (const manifest of Object.values(store.manifests ?? {})) {
+    for (const ingredient of manifest.ingredients ?? []) {
+      if (!checkedLabels.has(ingredient.active_manifest ?? "")) continue;
+      const failureCodes = findBindingFailureCodes(
+        ingredient.validation_results?.activeManifest?.failure,
+      );
+      if (failureCodes.length > 0) {
+        return {
+          reason: "binding_failure",
+          detail: `recorded hard-binding failure(s): ${failureCodes.join(", ")}`,
+          failureCodes,
+        };
+      }
+    }
+  }
+
+  for (const entry of captureEntries) {
     const recorded = entry.validation_results?.activeManifest;
     if (!recorded) {
       return {
@@ -170,15 +189,6 @@ export function findRecordedBindingViolation(
         detail:
           "capture ingredient carries no sign-time validation report " +
           "(validation_results absent)",
-      };
-    }
-
-    const failureCodes = findBindingFailureCodes(recorded.failure);
-    if (failureCodes.length > 0) {
-      return {
-        reason: "binding_failure",
-        detail: `recorded hard-binding failure(s): ${failureCodes.join(", ")}`,
-        failureCodes,
       };
     }
 
