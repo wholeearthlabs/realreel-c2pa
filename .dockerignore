@@ -15,7 +15,6 @@ ca
 !ca/_shared
 !ca/register-signing-key/index.ts
 !ca/issuer
-examples
 docs
 **/__tests__
 **/*.md

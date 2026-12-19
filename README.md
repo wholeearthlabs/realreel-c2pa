@@ -62,7 +62,6 @@ with `c2patool`.
 | [`pki/`](./pki)               | Publishes the CA root and intermediate at `pki.realreel.xyz`.                                   | Cloudflare Worker                                                                            |
 | [`ocsp/`](./ocsp)             | RFC 6960 OCSP at `ocsp.realreel.xyz`, the single AIA host.                                      | Cloudflare Worker                                                                            |
 | [`ocsp-leaf/`](./ocsp-leaf)   | Leaf-certificate status behind that host, signed per request from the certificate ledger.      | Container (Deno) · Cloud Run                                                                 |
-| [`examples/`](./examples)     | A runnable, end-to-end verify demo.                                                             | —                                                                                            |
 
 An integrating app typically installs **both** npm packages: photo-attest
 produces captures, trust-core describes and gates them.
@@ -77,7 +76,6 @@ LFS, so install it **before** cloning (or run `git lfs pull` after).
 git clone https://github.com/wholeearthlabs/realreel-c2pa.git && cd realreel-c2pa
 npm install     # installs + links the npm workspaces
 npm test        # every suite: trust-core, verifier, web-signer, ca, pki, ocsp, ocsp-leaf, native bridge
-npm run demo    # verify a real RealReel photo end-to-end — no services needed
 ```
 
 Per workspace:
@@ -93,6 +91,10 @@ npm run lint                # deno lint + fmt, then eslint, across every workspa
 
 The Swift and Kotlin sources build only inside an Expo app, so here only the
 TypeScript bridge builds and runs tests.
+
+To check a real photo, run the
+[`c2patool` steps](./TRUST_ARCHITECTURE.md#verify-a-realreel-photo-yourself) on
+`verifier/__tests__/fixtures/realreel-uploaded.jpg`.
 
 ## Docs
 
