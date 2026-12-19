@@ -60,7 +60,8 @@ The harness's validator and the verifier's engine must stay on the same c2pa-rs 
 |---|---|---|
 | `@contentauth/c2pa-node` (this verifier's engine) | 0.12.4 | 0.92.4 |
 | `c2patool` (harness crJSON serializer) | 0.29.1 | 0.92.8 |
-| `c2pa-swift` / `c2pa-android` (device gate + signer) | 0.0.14 | 0.91.2 |
+| `c2pa-swift` (iOS device gate + signer) | 0.1.0 | 0.92.0 |
+| `c2pa-android` (Android device gate + signer) | 0.1.2 | 0.92.2 |
 
 An engine bump also runs the opt-in live OCSP suite (`OCSP_NETWORK_TESTS=1 npx vitest run verify-ocsp-network`) and rechecks `sdk/src/crypto/cose/ocsp.rs` at the new c2pa-rs tag: the parent revocation gate counts a `notRevoked` only when the offline read didn't report it, which holds while c2pa-rs judges a stapled response the same way with OCSP fetch off.
 
