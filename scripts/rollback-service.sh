@@ -25,11 +25,12 @@ set -a; . "${ENV_FILE}"; set +a
 
 # deploy.env always lives in the service's own directory, and the make targets
 # are named after it — so this recovers the target to suggest below.
-SERVICE_DIR="$(basename "$(dirname "${ENV_FILE}")")"
+SERVICE_DIR="$(basename "$(dirname "${ENV_FILE}")")${SERVICE_SUFFIX:-}"
 
 : "${GCP_PROJECT:?set GCP_PROJECT in deploy.env}"
 : "${GCP_REGION:?set GCP_REGION in deploy.env}"
 : "${CLOUD_RUN_SERVICE:?set CLOUD_RUN_SERVICE in deploy.env}"
+CLOUD_RUN_SERVICE="${CLOUD_RUN_SERVICE}${SERVICE_SUFFIX:-}"
 
 command -v gcloud >/dev/null || die "gcloud not found on PATH"
 

@@ -1,0 +1,33 @@
+# Cloud Run settings of the video transcoder service, as gcloud flags. Copy to transcoder/settings-video.yaml
+# (gitignored) and fill in. Names of secrets, never their values.
+#
+# `make deploy-transcoder-video TAG=… SETTINGS=1` applies it; a deploy without SETTINGS=1
+# keeps what the service has.
+# The command itself sets who may call the service.
+
+--service-account: transcoder@<project>.iam.gserviceaccount.com
+--use-http2:
+# No way out: a network with no NAT, no Private Google Access and egress denied.
+--network: transcoder-closed
+--subnet: transcoder-closed
+--vpc-egress: all-traffic
+
+--concurrency: 1
+--cpu: 8
+--memory: 4Gi
+--max-instances: 6
+# One job has 14 minutes.
+--timeout: 900
+
+# Holds the original, up to 5 GiB. Needs gcloud 587 or later.
+--execution-environment: gen2
+--add-volume:
+  name: work
+  type: ephemeral-disk
+  size: 6Gi
+--add-volume-mount:
+  volume: work
+  mount-path: /work
+
+--set-env-vars:
+  TMPDIR: /work

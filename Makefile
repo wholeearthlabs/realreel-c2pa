@@ -4,7 +4,7 @@
 # there's one entry point across the Node workspaces (trust-core, verifier,
 # web-signer, transcoder, native) and the Deno workspace (ca).
 
-.PHONY: test test-trust-core test-verifier test-ca lint lint-fix typecheck verify-trust-anchors verify-tsa-list verify-attestation-roots verifier-dev web-signer-dev transcoder-dev deploy-verifier rollback-verifier deploy-ocsp-leaf rollback-ocsp-leaf deploy-ca-issuer rollback-ca-issuer
+.PHONY: test test-trust-core test-verifier test-ca lint lint-fix typecheck verify-trust-anchors verify-tsa-list verify-attestation-roots verifier-dev web-signer-dev transcoder-dev deploy-verifier rollback-verifier deploy-ocsp-leaf rollback-ocsp-leaf deploy-ca-issuer rollback-ca-issuer deploy-web-signer rollback-web-signer deploy-web-signer-video rollback-web-signer-video check-web-signer-video deploy-transcoder rollback-transcoder check-transcoder deploy-transcoder-video rollback-transcoder-video check-transcoder-video
 
 # Run every test suite.
 test:
@@ -100,11 +100,57 @@ deploy-ca-issuer:
 	@test -n "$(TAG)" || { echo "usage: make deploy-ca-issuer TAG=<ca-issuer-tag>   e.g. ca-issuer-v0.1.0"; exit 1; }
 	TAG_PREFIX=ca-issuer-v PUBLISH_WORKFLOW=publish-ca-issuer-image.yml DEPLOY_ENV=ca/issuer/deploy.env scripts/deploy-service.sh "$(TAG)" $(if $(YES),-y,)
 
+# The web-signer and the transcoder each run as two services from one image, the
+# second named with -video (web-signer/DEPLOY.md). SETTINGS=1 also applies the
+# service's settings file, as the first deploy must. The last three services are
+# private: their flags are passed, and then checked, every time.
+#   make deploy-web-signer       TAG=web-signer-v0.1.0 [SETTINGS=1]
+#   make deploy-web-signer-video TAG=web-signer-v0.1.0 [SETTINGS=1]
+#   make deploy-transcoder       TAG=transcoder-v0.1.0 [SETTINGS=1]
+#   make deploy-transcoder-video TAG=transcoder-v0.1.0 [SETTINGS=1]
+WEB_SIGNER := TAG_PREFIX=web-signer-v PUBLISH_WORKFLOW=publish-web-signer-image.yml DEPLOY_ENV=web-signer/deploy.env
+TRANSCODER := TAG_PREFIX=transcoder-v PUBLISH_WORKFLOW=publish-transcoder-image.yml DEPLOY_ENV=transcoder/deploy.env
+PRIVATE := --no-allow-unauthenticated --invoker-iam-check
+DEPLOY = scripts/deploy-service.sh "$(TAG)" $(if $(YES),-y,)
+
+deploy-web-signer:
+	@test -n "$(TAG)" || { echo "usage: make $@ TAG=web-signer-v0.1.0"; exit 1; }
+	$(WEB_SIGNER) SETTINGS_FILE=$(if $(SETTINGS),web-signer/settings.yaml) $(DEPLOY)
+
+deploy-web-signer-video:
+	@test -n "$(TAG)" || { echo "usage: make $@ TAG=web-signer-v0.1.0"; exit 1; }
+	$(WEB_SIGNER) SERVICE_SUFFIX=-video SETTINGS_FILE=$(if $(SETTINGS),web-signer/settings-video.yaml) \
+		DEPLOY_FLAGS="$(PRIVATE) --ingress=internal" $(DEPLOY)
+	@$(MAKE) --no-print-directory check-web-signer-video
+
+deploy-transcoder:
+	@test -n "$(TAG)" || { echo "usage: make $@ TAG=transcoder-v0.1.0"; exit 1; }
+	$(TRANSCODER) SETTINGS_FILE=$(if $(SETTINGS),transcoder/settings.yaml) \
+		DEPLOY_FLAGS="$(PRIVATE) --ingress=all" $(DEPLOY)
+	@$(MAKE) --no-print-directory check-transcoder
+
+deploy-transcoder-video:
+	@test -n "$(TAG)" || { echo "usage: make $@ TAG=transcoder-v0.1.0"; exit 1; }
+	$(TRANSCODER) SERVICE_SUFFIX=-video SETTINGS_FILE=$(if $(SETTINGS),transcoder/settings-video.yaml) \
+		DEPLOY_FLAGS="$(PRIVATE) --ingress=all" $(DEPLOY)
+	@$(MAKE) --no-print-directory check-transcoder-video
+
+# Check that a private service still is. Changes nothing.
+check-web-signer-video:
+	@DEPLOY_ENV=web-signer/deploy.env SERVICE_SUFFIX=-video INGRESS=internal PROBE=/jobs/sign-video scripts/check-private-service.sh
+
+check-transcoder:
+	@DEPLOY_ENV=transcoder/deploy.env INGRESS=all PROBE=/transcode scripts/check-private-service.sh
+
+check-transcoder-video:
+	@DEPLOY_ENV=transcoder/deploy.env SERVICE_SUFFIX=-video INGRESS=all PROBE=/transcode scripts/check-private-service.sh
+
 # Roll Cloud Run traffic back to a known-good revision. No REV lists revisions.
 #   make rollback-verifier                                    # list
 #   make rollback-verifier  REV=realreel-verifier-00007-abc   # shift traffic
 #   make rollback-ocsp-leaf [REV=realreel-ocsp-leaf-00007-abc]
 #   make rollback-ca-issuer [REV=realreel-ca-issuer-00007-abc]
+#   and the same for web-signer, web-signer-video, transcoder, transcoder-video
 rollback-verifier:
 	DEPLOY_ENV=verifier/deploy.env scripts/rollback-service.sh $(REV)
 
@@ -113,3 +159,18 @@ rollback-ocsp-leaf:
 
 rollback-ca-issuer:
 	DEPLOY_ENV=ca/issuer/deploy.env scripts/rollback-service.sh $(REV)
+
+rollback-web-signer:
+	DEPLOY_ENV=web-signer/deploy.env scripts/rollback-service.sh $(REV)
+
+rollback-web-signer-video:
+	DEPLOY_ENV=web-signer/deploy.env SERVICE_SUFFIX=-video scripts/rollback-service.sh $(REV)
+	@$(if $(REV),$(MAKE) --no-print-directory check-web-signer-video)
+
+rollback-transcoder:
+	DEPLOY_ENV=transcoder/deploy.env scripts/rollback-service.sh $(REV)
+	@$(if $(REV),$(MAKE) --no-print-directory check-transcoder)
+
+rollback-transcoder-video:
+	DEPLOY_ENV=transcoder/deploy.env SERVICE_SUFFIX=-video scripts/rollback-service.sh $(REV)
+	@$(if $(REV),$(MAKE) --no-print-directory check-transcoder-video)

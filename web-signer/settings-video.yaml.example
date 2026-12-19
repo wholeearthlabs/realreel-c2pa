@@ -1,0 +1,38 @@
+# Cloud Run settings of the video web-signer service, as gcloud flags. Copy to web-signer/settings-video.yaml
+# (gitignored) and fill in. Names of secrets, never their values.
+#
+# `make deploy-web-signer-video TAG=… SETTINGS=1` applies it; a deploy without SETTINGS=1
+# keeps what the service has.
+# The command itself sets who may call the service.
+
+--service-account: web-signer@<project>.iam.gserviceaccount.com
+
+--concurrency: 1
+--cpu: 2
+--memory: 2Gi
+--max-instances: 6
+# One job has 14 minutes.
+--timeout: 900
+
+# Holds the original, up to 5 GiB. Needs gcloud 587 or later.
+--execution-environment: gen2
+--add-volume:
+  name: work
+  type: ephemeral-disk
+  size: 6Gi
+--add-volume-mount:
+  volume: work
+  mount-path: /work
+
+--set-env-vars:
+  SIGNER_ROLE: video
+  TMPDIR: /work
+  NETWORK_REVOCATION: "true"
+  ASSET_STORAGE_HOST_ALLOWLIST: <project-ref>.supabase.co
+  SIGNING_KMS_KEY: projects/<key-project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>/cryptoKeyVersions/1
+  SIGNING_CA_URL: https://<ca-issuer>.run.app
+  TRANSCODER_URL: https://<transcoder-video>.run.app
+
+--set-secrets:
+  GEOCODING_API_KEY: web-signer-geocoding-key:latest
+  SENTRY_DSN: web-signer-sentry-dsn:latest
