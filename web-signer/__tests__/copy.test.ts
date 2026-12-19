@@ -28,8 +28,8 @@ import {
   startTsa,
   testConfig,
   testDeps,
-  useWatermarkAssets,
   verifyUpload,
+  watermarkAssets,
 } from "./support.js";
 
 const POST = "/storage/v1/object/public/media/user-1/1800000000000.jpg";
@@ -48,13 +48,12 @@ const files = new Map<string, Buffer>();
 const dir = mkdtempSync(join(tmpdir(), "web-signer-copy-"));
 
 beforeAll(async () => {
-  useWatermarkAssets();
   storage = await serve((req, res) => {
     const file = files.get(req.url!);
     if (file) res.end(file);
     else res.writeHead(404).end();
   });
-  [tsa, transcoder] = await Promise.all([startTsa(), startTranscoder()]);
+  [tsa, transcoder] = await Promise.all([startTsa(), startTranscoder(watermarkAssets())]);
   deps = { ...(await testDeps([tsa.url])), transcoderUrl: transcoder.url };
   const posted = await signPhoto(upload(await makeCapture(), "1800000000000.jpg"), deps);
   files.set(POST, posted.jpeg);

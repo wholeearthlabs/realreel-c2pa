@@ -11,11 +11,12 @@
 // `drawtext textfile=`.
 //
 // The font and images are not in this repository (the font's license forbids
-// it). WATERMARK_ASSETS_DIR names a folder holding fonts/Satoshi-Bold.otf,
-// images/logo-on-dark.png (1200 x 286) and images/label-warning.png.
+// it). WATERMARK_ASSETS_DIR names the folder that holds them, at the paths in
+// loadAssets.
 
 import { execFile } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import QRCode from "qrcode";
@@ -29,15 +30,20 @@ export interface Assets {
   labelIcon: string;
 }
 
-/** Throws when the folder is unset or would break the FFmpeg filter graph. */
-export function watermarkAssets(dir = process.env.WATERMARK_ASSETS_DIR): Assets {
-  if (!dir) throw new Error("WATERMARK_ASSETS_DIR is not set");
-  // The font path is quoted inside the filter graph.
-  if (/['\\:,;[\]]/.test(dir)) throw new Error("WATERMARK_ASSETS_DIR has a character FFmpeg can't take");
+/** Copies them to the temp folder, because Cloud Run fetches a mounted secret
+ * again at each read. Each has its own folder, because it mounts one secret in
+ * each. Throws when one is missing. */
+export async function loadAssets(dir: string): Promise<Assets> {
+  const copies = await mkdtemp(join(tmpdir(), "assets-"));
+  const copy = async (path: string, name: string) => {
+    await copyFile(join(dir, path), join(copies, name));
+    return join(copies, name);
+  };
   return {
-    font: join(dir, "fonts/Satoshi-Bold.otf"),
-    logo: join(dir, "images/logo-on-dark.png"),
-    labelIcon: join(dir, "images/label-warning.png"),
+    font: await copy("font/Satoshi-Bold.otf", "font.otf"),
+    // 1200 x 286.
+    logo: await copy("logo/logo-on-dark.png", "logo.png"),
+    labelIcon: await copy("label/label-warning.png", "label.png"),
   };
 }
 

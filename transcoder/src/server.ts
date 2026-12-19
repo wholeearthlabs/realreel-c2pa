@@ -17,9 +17,11 @@ import {
   type WatermarkProgress,
   type WatermarkRequest,
 } from "./protocol.js";
-import { watermarkAssets } from "./watermark.js";
+import { loadAssets, type Assets } from "./watermark.js";
 import { UnsupportedPhoto, watermarkPhoto } from "./watermark-photo.js";
 import { watermarkVideo } from "./watermark-video.js";
+
+export { loadAssets };
 
 // The 64 KB default holds a multi-gigabyte upload to a crawl.
 const WINDOW_BYTES = 16 * 1024 * 1024;
@@ -46,7 +48,12 @@ function readWatermarkRequest(header: unknown, body: Buffer): { request: Waterma
   };
 }
 
-async function handle(req: Http2ServerRequest, res: Http2ServerResponse): Promise<void> {
+function watermarkAssets(assets: Assets | undefined): Assets {
+  if (!assets) throw new Error("WATERMARK_ASSETS_DIR is not set");
+  return assets;
+}
+
+async function handle(req: Http2ServerRequest, res: Http2ServerResponse, assets: Assets | undefined): Promise<void> {
   const route = `${req.method} ${req.url}`;
   if (!ROUTES.has(route)) {
     req.resume();
@@ -83,7 +90,7 @@ async function handle(req: Http2ServerRequest, res: Http2ServerResponse): Promis
         if (!res.headersSent) res.writeHead(200);
         res.write(`${JSON.stringify(line)}\n`);
       };
-      const made = await watermarkVideo(video, avatar, request, watermarkAssets(), dir, gone.signal, (progress) =>
+      const made = await watermarkVideo(video, avatar, request, watermarkAssets(assets), dir, gone.signal, (progress) =>
         send({ progress }),
       );
       files = [made.video, made.thumbnail];
@@ -91,7 +98,7 @@ async function handle(req: Http2ServerRequest, res: Http2ServerResponse): Promis
       send({ result: { ...made.result, videoBytes, thumbnailBytes } });
     } else {
       const { request, avatar, post } = readWatermarkRequest(req.headers["x-request"], await readFile(input));
-      const made = await watermarkPhoto(post, avatar, request, watermarkAssets(), dir, gone.signal);
+      const made = await watermarkPhoto(post, avatar, request, watermarkAssets(assets), dir, gone.signal);
       files = [join(dir, "copy.jpg")];
       await writeFile(files[0]!, made.jpeg);
       result = { width: made.width, height: made.height, bytes: made.jpeg.length };
@@ -111,13 +118,14 @@ async function handle(req: Http2ServerRequest, res: Http2ServerResponse): Promis
   }
 }
 
-export function buildServer(): Http2Server {
+/** Without `assets` it draws no watermarks. */
+export function buildServer(assets?: Assets): Http2Server {
   const server = createServer(
     { settings: { initialWindowSize: WINDOW_BYTES } },
     (req, res) => {
       // The temp folder couldn't be made or deleted. Unhandled, that would end
       // the process, and with it every other request's encode.
-      handle(req, res).catch((e: unknown) => {
+      handle(req, res, assets).catch((e: unknown) => {
         const error = String(e);
         console.error(JSON.stringify({ severity: "ERROR", message: `${req.method} ${req.url}: ${error}` }));
         if (res.headersSent) return;
@@ -133,5 +141,7 @@ export function buildServer(): Http2Server {
 
 if (import.meta.main) {
   const port = Number(process.env.PORT ?? 8080);
-  buildServer().listen(port, () => console.log(JSON.stringify({ message: `listening on ${port}` })));
+  const assetsDir = process.env.WATERMARK_ASSETS_DIR;
+  const server = buildServer(assetsDir ? await loadAssets(assetsDir) : undefined);
+  server.listen(port, () => console.log(JSON.stringify({ message: `listening on ${port}` })));
 }
