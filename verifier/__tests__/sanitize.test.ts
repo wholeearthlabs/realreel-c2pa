@@ -104,7 +104,7 @@ describe("sanitizeManifestStore", () => {
     expect(out.active_manifest?.assertions[1]!.label).toBe("org.realreel.capture");
   });
 
-  it("drops re-verification-only assertions (hash bindings, timestamp token, attestation envelopes)", () => {
+  it("drops re-verification-only assertions (hash bindings, attestation envelopes)", () => {
     const out = sanitizeManifestStore(
       {
         active_manifest: "m1",
@@ -120,7 +120,6 @@ describe("sanitizeManifestStore", () => {
               // dropped — re-verification / consumed-at-ingest material
               { label: "c2pa.hash.data.part", data: { hash: "…" } },
               { label: "c2pa.hash.multi-asset", data: { hash: "…" } },
-              { label: "c2pa.time-stamp", data: { "urn:c2pa:x": "<base64 RFC 3161 token>" } },
               { label: "org.realreel.play_integrity", data: { token: "…" } },
               { label: "org.realreel.app_attest", data: { token: "…" } },
             ],
@@ -134,6 +133,19 @@ describe("sanitizeManifestStore", () => {
       "c2pa.actions.v2",
       "c2pa.metadata",
       "org.realreel.upload",
+    ]);
+  });
+
+  it("keeps which manifests a c2pa.time-stamp stamps, not the tokens", () => {
+    const out = sanitizeManifestStore(
+      {
+        active_manifest: "m1",
+        manifests: { m1: { assertions: [{ label: "c2pa.time-stamp", data: { "urn:c2pa:x": "token" } }] } },
+      },
+      "realreel",
+    );
+    expect(out.active_manifest?.assertions).toEqual([
+      { label: "c2pa.time-stamp", data: { "urn:c2pa:x": null } },
     ]);
   });
 
@@ -554,9 +566,9 @@ describe("sanitizeManifestStore", () => {
     const json = JSON.stringify(sanitizeManifestStore(typical, "realreel"));
     // The dropped categories leave no trace...
     expect(json).not.toContain("c2pa.hash.");
-    expect(json).not.toContain("c2pa.time-stamp");
+    expect(json).not.toContain("DDDD");
     expect(json).not.toContain("play_integrity");
     // ...and the kept shape stays compact despite the ~20 KB of dropped input.
-    expect(json.length).toBeLessThan(2048);
+    expect(json.length).toBeLessThan(2304);
   });
 });
