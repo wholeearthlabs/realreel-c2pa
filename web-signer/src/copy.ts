@@ -230,7 +230,8 @@ export async function makeCopy(
   const title = `realreel-${request.username.slice(1)}-${Date.now()}.${isVideo ? "mp4" : "jpg"}`;
   const [post, avatar] = await Promise.all([
     downloadOriginal(postAt, isVideo ? MAX_VIDEO_BYTES : config.maxPhotoBytes),
-    avatarAt && downloadOriginal(avatarAt, config.maxPhotoBytes),
+    // Without one the transcoder draws their initial, so the copy is still made.
+    avatarAt && downloadOriginal(avatarAt, config.maxPhotoBytes).catch(() => null),
   ]);
   if (sniffContainer(post) !== (isVideo ? "isobmff" : "jpeg")) {
     throw new SignerError("UNSUPPORTED_MEDIA", `the post is not ${contentType}`);
