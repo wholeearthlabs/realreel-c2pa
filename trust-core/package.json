@@ -117,7 +117,7 @@
     "codegen:trust-anchors": "node scripts/generate-client-trust-anchors.mjs"
   },
   "devDependencies": {
-    "@types/node": "^24.19.1",
+    "@types/node": "^26.6.12",
     "@types/piexifjs": "^1.0.0",
     "piexifjs": "^1.0.6",
     "typescript": "~7.0.2",

@@ -4,7 +4,7 @@ name: Release
 # (native/) via Changesets — push to main, then merge the "Version Packages" PR
 # it opens. Auth is npm Trusted Publishing (OIDC): no stored token, provenance
 # automatic, but each package must register this repo + workflow as a trusted
-# publisher on npmjs.com, and npm must be >= 11.5 (node 24 ships it). verifier/
+# publisher on npmjs.com, and npm must be >= 11.5 (node 26 ships it). verifier/
 # and ca/ deploy from source, not npm.
 on:
   push:
@@ -27,7 +27,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24'
+          node-version: '26'
 
       - run: npm ci
 

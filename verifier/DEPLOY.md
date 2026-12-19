@@ -213,7 +213,7 @@ Once these are in hand, you're ready for the **Deploy** flow below.
 
    (The `^@^` prefix sets `@` as the `--set-env-vars` delimiter so the regex value can contain literal commas if you extend it; with the values above a plain comma-delimited list works too.)
 
-   The startup probe gives the container **6 × 5 s = 30 s** to report ready before Cloud Run tears the revision down (`failureThreshold=6`, `periodSeconds=5`), with `timeoutSeconds=4` bounding each probe request. The image runs **node 24 / OpenSSL 3.5**, so confirm the readiness probe goes green on first deploy — the Postgres TLS cert must be ≥2048-bit RSA / ≥224-bit ECC (managed Postgres meets this). If the probe never goes green, the first suspect is `DATABASE_URL`: re-check the IPv4 Shared-Pooler warning under the env-vars table. The second is `DATABASE_CA_CERT`: the readiness log shows the certificate error (e.g. `SELF_SIGNED_CERT_IN_CHAIN`, `ERR_TLS_CERT_ALTNAME_INVALID`).
+   The startup probe gives the container **6 × 5 s = 30 s** to report ready before Cloud Run tears the revision down (`failureThreshold=6`, `periodSeconds=5`), with `timeoutSeconds=4` bounding each probe request. The image runs **node 26 / OpenSSL 3.5**, so confirm the readiness probe goes green on first deploy — the Postgres TLS cert must be ≥2048-bit RSA / ≥224-bit ECC (managed Postgres meets this). If the probe never goes green, the first suspect is `DATABASE_URL`: re-check the IPv4 Shared-Pooler warning under the env-vars table. The second is `DATABASE_CA_CERT`: the readiness log shows the certificate error (e.g. `SELF_SIGNED_CERT_IN_CHAIN`, `ERR_TLS_CERT_ALTNAME_INVALID`).
 
    #### Adding `DATABASE_CA_CERT` to a running service
 
