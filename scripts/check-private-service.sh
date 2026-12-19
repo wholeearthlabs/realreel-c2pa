@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 #
 # Check that a Cloud Run service which only other Google services call is private:
-# its invoker check is on, its ingress is INGRESS, its IAM policy names nobody
-# outside, and it refuses a call without a token. Changes nothing. Runs after
-# every deploy and rollback of such a service; fails on anything unexpected.
+# its invoker check is on, its ingress is INGRESS, its IAM policy names only the
+# project's own service accounts, and it refuses a call without a token. Changes
+# nothing. Runs after every deploy and rollback of such a service; fails on
+# anything unexpected.
 #
 # Usage:
 #   make check-web-signer-video
@@ -42,10 +43,11 @@ ok "ingress ${ingress}"
 
 policy="$(gcloud run services get-iam-policy "${SERVICE}" "${WHERE[@]}" --format=json)" \
   || die "can't tell: couldn't read the IAM policy of ${SERVICE}"
-public="$(jq -r '[.bindings[]? | .role as $role | .members[]? | select(. == "allUsers" or . == "allAuthenticatedUsers") | "\(.) has \($role)"] | join(", ")' <<<"${policy}")" \
+others="$(jq -r --arg own "@${GCP_PROJECT}.iam.gserviceaccount.com" \
+  '[.bindings[]? | .role as $role | .members[]? | select((startswith("serviceAccount:") and endswith($own)) | not) | "\(.) has \($role)"] | join(", ")' <<<"${policy}")" \
   || die "can't tell: couldn't parse the IAM policy of ${SERVICE}"
-[ -z "${public}" ] || die "${public}"
-ok "no public member in its IAM policy"
+[ -z "${others}" ] || die "${others}"
+ok "only this project's service accounts in its IAM policy"
 
 # Google refuses with an HTML page. The service itself never answers with one.
 url="$(jq -r '.status.url // ""' <<<"${service}")"

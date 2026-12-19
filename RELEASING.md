@@ -74,8 +74,11 @@ Cloud Run pulls from Artifact Registry — build, push, and deploy per
 
 ## web-signer and transcoder images (Changesets + git tag)
 
-The same two steps as the verifier. Merge the "Version Packages" PR, then tag the
-version it wrote:
+The same two steps as the verifier. The web-signer's image holds trust-core, the
+verifier's checks and its trust sources, and Changesets doesn't bump it when they
+change. Pick `@realreel/web-signer` too in such a changeset, and release it with the
+verifier, or the two disagree on what to accept. Merge the "Version Packages" PR,
+then tag the version it wrote:
 
 ```bash
 git tag web-signer-v0.1.0        # match web-signer/package.json

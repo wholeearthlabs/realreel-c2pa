@@ -102,6 +102,15 @@ docker buildx version >/dev/null 2>&1 || die "docker buildx not available (neede
 GCLOUD_ACCOUNT="$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null || true)"
 [ -n "${GCLOUD_ACCOUNT}" ] || die "not authenticated with gcloud — run: gcloud auth login"
 
+# An image-only deploy keeps the current revision's settings. A service without
+# one would start with Cloud Run's defaults, which may be wide open.
+if [ -z "${SETTINGS_FILE:-}" ]; then
+  gcloud run services describe "${CLOUD_RUN_SERVICE}" --region="${GCP_REGION}" \
+    --project="${GCP_PROJECT}" --format='value(metadata.name)' >/dev/null \
+    || die "couldn't read ${CLOUD_RUN_SERVICE}. If this is its first deploy, apply its
+  settings too (see the service's deploy doc)."
+fi
+
 # --- 1. resolve the immutable digest of the GHCR tag ---
 info "Resolving digest of ${GHCR_IMAGE}:${VERSION}"
 DIGEST="$(docker buildx imagetools inspect "${GHCR_IMAGE}:${VERSION}" --format '{{.Manifest.Digest}}')" \
