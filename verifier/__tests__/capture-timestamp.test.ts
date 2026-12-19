@@ -36,7 +36,7 @@ describe.skipIf(!ready)("an upload's timestamp of an expired capture", () => {
     writeFileSync(
       join(dir, "trust-sources.yaml"),
       `sources:\n${source("realreel", "realreel")}${source("realreel-web", "realreel_web")}` +
-        `tsa_roots:\n  - { id: test-tsa, name: test-tsa, root_cert: ${root}, client_bundle: false }\n`,
+        `tsa_roots:\n  - { id: test-tsa, name: test-tsa, root_cert: ${root} }\n`,
     );
     trustConfig = await loadTrustConfig(join(dir, "trust-sources.yaml"));
   });

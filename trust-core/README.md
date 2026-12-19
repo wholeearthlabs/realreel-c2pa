@@ -71,7 +71,7 @@ findGenerativeAiSource(store); // GenerativeAiSource | null
 | `@realreel/c2pa-trust-core/policies`      | Pure policy functions and constants over parsed manifests (allowlists, structure, binding, AI provenance, …). |
 | `@realreel/c2pa-trust-core/trust-list`    | `TRUSTED_ISSUERS`, the curated trusted-camera list, and lookup helpers.   |
 | `@realreel/c2pa-trust-core/upload`        | What every uploader shares: the preflight gate, location rules, and how edits and dropped metadata are declared. |
-| `@realreel/c2pa-trust-core/trust-anchors` | `CLIENT_TRUST_ANCHORS_PEM`, the CA + TSA root pool for ingest — its own subpath so the PEM bundle stays out of every other import. |
+| `@realreel/c2pa-trust-core/trust-anchors` | `CLIENT_TRUST_ANCHORS`, the signer roots and timestamp roots for ingest — its own subpath so the PEM bundles stay out of every other import. |
 
 ## What's not here
 

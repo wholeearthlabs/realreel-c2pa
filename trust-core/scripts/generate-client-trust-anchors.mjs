@@ -3,16 +3,11 @@
 //
 //   npm run codegen:trust-anchors   (from trust-core/)
 //
-// The output must byte-equal the CLIENT PROJECTION of the trust pool the
-// verifier's loader builds at boot: each included PEM trimmed, joined with
-// "\n", `sources:` entries before `tsa_roots:` entries (the loader's
-// concatenation order), minus any entry marked `client_bundle: false` —
-// those are verifier-private acceptance roots that must not feed the
-// generator's conformance-visible recorded ingredient validation. The
-// projection is asserted byte-for-byte by
-// verifier/__tests__/client-trust-anchors-lockstep.test.ts, so a stale
-// generated file fails CI rather than shipping a client pool that
-// disagrees with the server's.
+// The two bundles must byte-equal the ones the verifier's loader builds at
+// boot: `sources:` roots for signers, `tsa_roots:` for timestamps, each PEM
+// trimmed and joined with "\n". verifier/__tests__/
+// client-trust-anchors-lockstep.test.ts asserts it, so a stale generated file
+// fails CI rather than shipping a client pool that disagrees with the server's.
 //
 // Declared-but-missing PEMs are warned and skipped, mirroring the loader
 // (which tolerates them at boot) — so "regenerate" always reproduces the
@@ -40,73 +35,74 @@ const OUT_PATH = resolve(
 );
 
 const raw = parseYaml(readFileSync(YAML_PATH, "utf-8"));
-const entries = [...(raw?.sources ?? []), ...(raw?.tsa_roots ?? [])];
-if (entries.length === 0) {
-  throw new Error(`no sources/tsa_roots entries found in ${YAML_PATH}`);
-}
 
-const included = [];
-const excluded = [];
-for (const entry of entries) {
-  if (entry.client_bundle === false) {
-    excluded.push(entry);
-    continue;
+function loadGroup(key) {
+  const included = [];
+  for (const entry of raw?.[key] ?? []) {
+    const pemPath = resolve(VERIFIER_DIR, entry.root_cert);
+    if (!existsSync(pemPath)) {
+      console.warn(
+        `warning: skipping '${entry.id}' — root_cert not found at ${pemPath} (the loader skips it too)`,
+      );
+      continue;
+    }
+    included.push({ ...entry, pem: readFileSync(pemPath, "utf-8").trim() });
   }
-  const pemPath = resolve(VERIFIER_DIR, entry.root_cert);
-  if (!existsSync(pemPath)) {
-    console.warn(
-      `warning: skipping '${entry.id}' — root_cert not found at ${pemPath} (the loader skips it too)`,
+  if (included.length === 0) {
+    throw new Error(`no ${key} roots found in ${YAML_PATH} — refusing to emit`);
+  }
+  // Sources may share a root file.
+  const pem = [...new Set(included.map((e) => e.pem))].join("\n");
+  // Each bundle is emitted as a template literal so the generated file
+  // diffs line-by-line like the PEMs themselves.
+  if (pem.includes("`") || pem.includes("${")) {
+    throw new Error(
+      "PEM bundle contains template-literal metacharacters — switch the emitter to JSON.stringify",
     );
-    continue;
   }
-  included.push({ ...entry, pem: readFileSync(pemPath, "utf-8").trim() });
-}
-if (included.length === 0) {
-  throw new Error("client trust-anchor projection is empty — refusing to emit");
+  const list = included.map((e) => `//   - verifier/${e.root_cert} (${e.id})`).join("\n");
+  return { pem, list };
 }
 
-// Sources may share a root file.
-const bundle = [...new Set(included.map((e) => e.pem))].join("\n");
+const signers = loadGroup("sources");
+const tsas = loadGroup("tsa_roots");
 
-// The bundle is emitted as a template literal so the generated file
-// diffs line-by-line like the PEMs themselves.
-if (bundle.includes("`") || bundle.includes("${")) {
-  throw new Error(
-    "PEM bundle contains template-literal metacharacters — switch the emitter to JSON.stringify",
-  );
-}
-
-const header = `// GENERATED FILE — DO NOT EDIT.
+writeFileSync(
+  OUT_PATH,
+  `// GENERATED FILE — DO NOT EDIT.
 // Regenerate with \`npm run codegen:trust-anchors\` (in trust-core/) after any
 // change to verifier/trust-sources.yaml or a PEM it references. Byte-lockstep
-// with the verifier's boot-time trust pool (client projection) is asserted by
+// with the verifier's boot-time trust pool is asserted by
 // verifier/__tests__/client-trust-anchors-lockstep.test.ts.
 //
-// Included (in order):
-${included.map((e) => `//   - verifier/${e.root_cert} (${e.id})`).join("\n")}
-// Excluded (client_bundle: false — verifier-private, see the YAML entry):
-${excluded.map((e) => `//   - verifier/${e.root_cert} (${e.id})`).join("\n") || "//   (none)"}
+// Signers (in order):
+${signers.list}
+// Timestamps (in order):
+${tsas.list}
 
 /**
- * The client's trust pool — content-source CA roots plus TSA roots — as one
- * concatenated PEM bundle: the pool the Cloud Run verifier loads at boot,
- * minus entries the verifier trusts privately (\`client_bundle: false\`,
- * the general-purpose TSA roots that anchor the app's own timestamps but are
- * not on the C2PA TSA Trust List).
+ * The roots the Cloud Run verifier loads at boot, as two PEM bundles: those that
+ * may vouch for a manifest's signer, and those that may vouch for a timestamp.
+ * c2pa-rs checks each against its own kind alone.
  *
- * Pass as \`trustAnchorsPem\` to \`@realreel/photo-attest\`'s Stage-2 /
- * Update-Manifest sign calls (see that option's doc for the recorded
- * ingredient-validation rationale) so sign-time validation and server-side
- * verification agree on every root the client asserts trust for.
+ * Pass as \`trustAnchors\` to \`@realreel/photo-attest\`'s Stage-2 and
+ * Update-Manifest sign calls (that option's doc has the rationale), so sign-time
+ * validation and the verifier trust the same roots.
  *
- * Local-dev caveat: dev builds sign under the throwaway \`realreel-ca-dev\`
- * hierarchy, deliberately NOT in this published bundle, so a dev RealReel
- * parent records untrusted at ingest. Dev-only and harmless: the dev
- * verifier anchors that hierarchy, so its own validation clears it.
+ * Dev builds sign under the throwaway \`realreel-ca-dev\` hierarchy, which is not
+ * in this published bundle, so a dev RealReel parent records untrusted at
+ * ingest. The dev verifier anchors that hierarchy, so its own validation clears
+ * it.
  */
-export const CLIENT_TRUST_ANCHORS_PEM: string = \``;
-
-writeFileSync(OUT_PATH, `${header}${bundle}\`;\n`);
+export const CLIENT_TRUST_ANCHORS: Readonly<{
+  signerAnchorsPem: string;
+  tsaAnchorsPem: string;
+}> = {
+  signerAnchorsPem: \`${signers.pem}\`,
+  tsaAnchorsPem: \`${tsas.pem}\`,
+};
+`,
+);
 console.log(
-  `wrote ${OUT_PATH} (${bundle.length} bytes of PEM; ${included.length} included, ${excluded.length} excluded)`,
+  `wrote ${OUT_PATH} (signers: ${signers.pem.length} bytes, timestamps: ${tsas.pem.length} bytes)`,
 );

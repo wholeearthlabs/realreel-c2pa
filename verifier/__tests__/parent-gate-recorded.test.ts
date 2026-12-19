@@ -91,7 +91,6 @@ describe.skipIf(!fixturesExist)("parent gate — recorded ingredient results (re
         "  - id: update-root",
         "    name: verifier-only root (test)",
         `    root_cert: ${resolve(fixturesDir, "parent-gate-update-root.pem")}`,
-        "    client_bundle: false",
         "",
       ].join("\n"),
     );
