@@ -44,7 +44,7 @@ it("describes each failed request in Sentry without its credentials", async () =
       `"upload":{"original":"${user}/a.jpg","output":"${user}/b.jpg","rotation":90,"mirrored":false,"location":"${location}","bytes":11}`,
     );
   }
-  for (const value of [testConfig.sharedSecret, "original-token", "output-token", CHALLENGE]) {
+  for (const value of [testConfig.sharedSecret, "original-token", "output-token", CHALLENGE, "ip_address"]) {
     expect(sent.join()).not.toContain(value);
   }
 });
