@@ -43,6 +43,6 @@ updates:
   # Service base images — the SBOM lists no OS packages, so image CVE
   # hygiene rides on these bumps.
   - package-ecosystem: docker
-    directories: ['/verifier', '/ocsp-leaf']
+    directories: ['/verifier', '/ocsp-leaf', '/web-signer', '/transcoder']
     schedule:
       interval: monthly
