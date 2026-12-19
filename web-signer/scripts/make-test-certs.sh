@@ -42,7 +42,7 @@ subjectKeyIdentifier = hash
 authorityKeyIdentifier = keyid
 CNF
 
-new_key() { openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out "$1"; }
+new_key() { openssl ecparam -name secp384r1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out "$1"; }
 request() { openssl req -new -config "$work/ext.cnf" -key "$1" -subj "$subject/CN=$2" -out "$3"; }
 
 new_key "$work/root.key"

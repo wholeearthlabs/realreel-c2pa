@@ -215,11 +215,11 @@ export function startMetadataServer(): Promise<{ server: Server; url: string }> 
 
 export const KMS_KEY = "projects/p/locations/l/keyRings/r/cryptoKeys/web-signer/cryptoKeyVersions/1";
 
-/** Cloud KMS with one P-256 key version. Counts its signatures, and can be told
+/** Cloud KMS with one P-384 key version. Counts its signatures, and can be told
  * to return one from another key. */
 export async function startKms() {
   const keyFile = (name: string) => {
-    const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-384" });
     writeFileSync(join(certs, name), privateKey.export({ type: "pkcs8", format: "pem" }));
     return { file: join(certs, name), publicPem: publicKey.export({ type: "spki", format: "pem" }) };
   };
@@ -228,10 +228,10 @@ export async function startKms() {
   const { server, url } = await serve(async (req, res) => {
     if (req.headers.authorization !== `Bearer ${ACCESS_TOKEN}`) return void res.writeHead(401).end();
     if (req.method === "GET" && req.url === `/v1/${KMS_KEY}/publicKey`) {
-      return void res.end(JSON.stringify({ pem: key.publicPem, algorithm: "EC_SIGN_P256_SHA256" }));
+      return void res.end(JSON.stringify({ pem: key.publicPem, algorithm: "EC_SIGN_P384_SHA384" }));
     }
     if (req.method !== "POST" || req.url !== `/v1/${KMS_KEY}:asymmetricSign`) return void res.writeHead(404).end();
-    const digest = Buffer.from(JSON.parse(await readBody(req)).digest.sha256, "base64");
+    const digest = Buffer.from(JSON.parse(await readBody(req)).digest.sha384, "base64");
     // Signs the digest as given, as KMS does.
     const inkey = state.wrongKey ? other.file : key.file;
     const signature = execFileSync("openssl", ["pkeyutl", "-sign", "-inkey", inkey], { input: digest });
@@ -296,7 +296,7 @@ async function sign(
   );
   builder.setIntent(intent);
   const signer = CallbackSigner.newSigner(
-    { alg: "es256", certs: [await key.chain()], reserveSize: 25_000, tsaUrl, directCoseHandling: false },
+    { alg: "es384", certs: [await key.chain()], reserveSize: 25_000, tsaUrl, directCoseHandling: false },
     (data) => key.sign(data),
   );
   const output: DestinationBufferAsset = { buffer: null };

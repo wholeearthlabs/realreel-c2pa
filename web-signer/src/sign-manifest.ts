@@ -88,7 +88,7 @@ async function signOnce(
   let keyError: unknown;
   const signer = CallbackSigner.newSigner(
     {
-      alg: "es256",
+      alg: "es384",
       certs: [chainPem],
       reserveSize: SIGNATURE_OVERHEAD_BYTES + chainPem.length,
       tsaUrl: timestampAuthority,

@@ -28,8 +28,9 @@ service needs it. Ephemeral disks need `gcloud` 587 or later.
 All four services and the queue go in one project and region: Cloud Tasks reaches
 a service with internal ingress only from its own project.
 
-1. Enable Cloud Run, Artifact Registry, Secret Manager, Cloud Tasks and Compute
-   Engine. Make the GHCR packages public after their first release.
+1. Enable Cloud Run, Artifact Registry, Secret Manager, Cloud Tasks, Compute
+   Engine and Cloud KMS, which also has to be on in this project when the key is in
+   another. Make the GHCR packages public after their first release.
 2. Create three service accounts:
 
    | Account                          | Needs                                                                                                                                                                                                                                                       |
@@ -38,7 +39,7 @@ a service with internal ingress only from its own project.
    | The queue's caller               | `roles/run.invoker` on the video web-signer, nothing else                                                                                                                                                                                                   |
    | The transcoder's (both services) | Read access to the three watermark secrets, nothing else                                                                                                                                                                                                    |
 
-3. Create the signing key in Cloud KMS (`EC_SIGN_P256_SHA256`, HSM), and allow it
+3. Create the signing key in Cloud KMS (`EC_SIGN_P384_SHA384`, HSM), and allow it
    and the web-signer's account on the [CA issuer](../ca/issuer/README.md#environment),
    which issues and renews the certificate.
 4. Create the queue:
@@ -81,8 +82,9 @@ Later releases leave out `SETTINGS=1`. Deploy both services of an image together
 
 The last three rows of the table are private services. Their access flags are
 passed on every deploy, and then checked: the invoker check is on, ingress is as
-expected, nobody outside is in the IAM policy, and a call without a token is
-refused. Anything else fails the command. To check them at any time:
+expected, the IAM policy names only the project's own service accounts, and a call
+without a token is refused. Anything else fails the command. To check them at any
+time:
 
 ```sh
 make check-web-signer-video check-transcoder check-transcoder-video
