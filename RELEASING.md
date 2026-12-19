@@ -8,8 +8,8 @@ output. Know which one you're cutting.
 | `@realreel/c2pa-trust-core` | `trust-core/` | npm package | Changesets | merge the "Version Packages" PR | npm publish (OIDC provenance) |
 | `@realreel/photo-attest` | `native/` | npm package | Changesets | merge the "Version Packages" PR | npm publish (OIDC provenance) |
 | verifier | `verifier/` | container image | Changesets (private, no publish) | push `verifier-v<semver>` | GHCR image + SLSA provenance |
-| web-signer | `web-signer/` | Node service | Changesets (private, no publish) | — (not released yet) | — |
-| transcoder | `transcoder/` | Node service | Changesets (private, no publish) | — (not released yet) | — |
+| web-signer | `web-signer/` | container image | Changesets (private, no publish) | push `web-signer-v<semver>` | GHCR image + SLSA provenance |
+| transcoder | `transcoder/` | container image | Changesets (private, no publish) | push `transcoder-v<semver>` | GHCR image + SLSA provenance |
 | ocsp-leaf | `ocsp-leaf/` | container image | manual (`deno.json` `version`) | push `ocsp-leaf-v<semver>` | GHCR image + SLSA provenance |
 | ca-issuer | `ca/issuer/` | container image | the git tag only | push `ca-issuer-v<semver>` | GHCR image + SLSA provenance |
 | ca | `ca/` | Deno functions | — (not a workspace) | deploy-from-source | no versioned release |
@@ -71,6 +71,23 @@ it manual means a human decides when a production image is cut.
 Tagging publishes the attested image; it does **not** deploy to production.
 Cloud Run pulls from Artifact Registry — build, push, and deploy per
 [`verifier/DEPLOY.md`](verifier/DEPLOY.md).
+
+## web-signer and transcoder images (Changesets + git tag)
+
+The same two steps as the verifier. Merge the "Version Packages" PR, then tag the
+version it wrote:
+
+```bash
+git tag web-signer-v0.1.0        # match web-signer/package.json
+git push origin web-signer-v0.1.0
+```
+
+That triggers
+[`publish-web-signer-image.yml`](.github/workflows/publish-web-signer-image.yml)
+→ `ghcr.io/wholeearthlabs/realreel-web-signer:0.1.0` with SLSA provenance, and
+drafts a GitHub release. For the transcoder, tag `transcoder-v<semver>`. A tag
+that doesn't match `package.json` fails. Deploy per
+[`web-signer/DEPLOY.md`](web-signer/DEPLOY.md).
 
 ## ocsp-leaf image (git tag)
 

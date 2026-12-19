@@ -52,19 +52,13 @@ Request shapes are in [`src/server.ts`](./src/server.ts) and
 
 ## Deploy
 
-One image, two Cloud Run services, and a Cloud Tasks queue with
-`--max-attempts=5 --min-backoff=10s`:
+One image, two Cloud Run services (`SIGNER_ROLE=main` and `video`) and a Cloud
+Tasks queue between them. [`DEPLOY.md`](./DEPLOY.md) covers them and the
+transcoder.
 
-- `SIGNER_ROLE=main`: about 500 MB of memory per concurrent request.
-- `SIGNER_ROLE=video`: private, one request at a time, a 15 minute timeout, and a
-  disk at `TMPDIR` for the original and its clip. Deploy with
-  `--no-allow-unauthenticated --invoker-iam-check --ingress=internal`.
-
-Both sign with a Cloud KMS key version (`SIGNING_KMS_KEY`, `EC_SIGN_P256_SHA256`)
-and get its certificate from the [CA issuer](../ca/issuer) (`SIGNING_CA_URL`), at
-startup and again to renew it. Their service account may sign with the key and
-read its public key, and has `roles/run.invoker` on the transcoder, which is
-deployed with `--no-allow-unauthenticated`.
+Both sign with a Cloud KMS key version (`SIGNING_KMS_KEY`) and get its
+certificate from the [CA issuer](../ca/issuer) (`SIGNING_CA_URL`), at startup and
+again to renew it.
 
 Set `NETWORK_REVOCATION=true` on both, as on the verifier. They then ask the
 camera vendor's OCSP responder about each Pixel or ProofMode capture before

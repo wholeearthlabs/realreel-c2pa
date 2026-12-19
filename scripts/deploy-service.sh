@@ -8,6 +8,10 @@
 # deploy` only changes the fields you pass. Use the service's deploy doc when
 # you need to change configuration, not just ship a new version.
 #
+# Two more settings, from a service's make target:
+#   SETTINGS_FILE  a gcloud flags file to apply too, for a service that has one
+#   DEPLOY_FLAGS   flags to pass on every deploy, which win over the file
+#
 # It deploys the EXACT image the publish workflow built and attested, verifying
 # SLSA provenance first, then copying GHCR -> Artifact Registry by digest (Cloud
 # Run can't pull GHCR directly). The deployed bytes are the audited bytes.
@@ -17,6 +21,7 @@
 #   make deploy-verifier  TAG=verifier-v0.5.0
 #   make deploy-ocsp-leaf TAG=ocsp-leaf-v0.1.0
 #   make deploy-ca-issuer TAG=ca-issuer-v0.1.0
+#   make deploy-web-signer TAG=web-signer-v0.1.0 [SETTINGS=1]
 #
 # Prerequisites (one-time, on your machine):
 #   - gcloud authenticated with deploy rights on the target project
@@ -73,6 +78,19 @@ case "${2:-}" in -y|--yes) ASSUME_YES=1 ;; esac
 : "${CLOUD_RUN_SERVICE:?set CLOUD_RUN_SERVICE in deploy.env}"
 : "${ATTEST_REPO:?set ATTEST_REPO in deploy.env}"
 VERIFY_PROVENANCE="${VERIFY_PROVENANCE:-true}"
+# One image can run as several services, named after the first.
+CLOUD_RUN_SERVICE="${CLOUD_RUN_SERVICE}${SERVICE_SUFFIX:-}"
+
+FLAGS=()
+CONFIG="preserved from current revision"
+if [ -n "${SETTINGS_FILE:-}" ]; then
+  [ -f "${SETTINGS_FILE}" ] || die "settings not found: ${SETTINGS_FILE}
+  copy ${SETTINGS_FILE}.example to ${SETTINGS_FILE} and fill it in."
+  FLAGS+=("--flags-file=${SETTINGS_FILE}")
+  CONFIG="from ${SETTINGS_FILE}"
+fi
+# shellcheck disable=SC2206 # plain flags, split on purpose
+FLAGS+=(${DEPLOY_FLAGS:-})
 
 # --- tooling preflight ---
 command -v gcloud >/dev/null || die "gcloud not found on PATH"
@@ -121,7 +139,7 @@ cat <<EOF
     -> registry  : ${GAR_IMAGE}:${VERSION}
     -> service   : ${CLOUD_RUN_SERVICE}  (${GCP_PROJECT} / ${GCP_REGION})
     deploying as : ${GCLOUD_ACCOUNT}
-    env/secrets  : preserved from current revision
+    env/secrets  : ${CONFIG}
 
 EOF
 if [ "${ASSUME_YES}" -ne 1 ]; then
@@ -138,6 +156,7 @@ info "Deploying to Cloud Run"
 gcloud run deploy "${CLOUD_RUN_SERVICE}" \
   --image="${GAR_IMAGE}@${DIGEST}" \
   --region="${GCP_REGION}" \
-  --project="${GCP_PROJECT}"
+  --project="${GCP_PROJECT}" \
+  ${FLAGS[@]+"${FLAGS[@]}"}
 
 info "Deployed ${CLOUD_RUN_SERVICE} ${GIT_TAG} (${DIGEST})"

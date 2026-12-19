@@ -1,0 +1,36 @@
+# Cloud Run settings of the main web-signer service, as gcloud flags. Copy to web-signer/settings.yaml
+# (gitignored) and fill in. Names of secrets, never their values.
+#
+# `make deploy-web-signer TAG=… SETTINGS=1` applies it; a deploy without SETTINGS=1
+# keeps what the service has.
+
+--service-account: web-signer@<project>.iam.gserviceaccount.com
+# Open at Cloud Run. Each caller has a secret of its own.
+--no-invoker-iam-check:
+--ingress: all
+
+# A photo takes up to about 500 MB.
+--concurrency: 4
+--cpu: 2
+--memory: 4Gi
+--max-instances: 5
+# A shared video's copy may take 4 minutes to draw.
+--timeout: 300
+
+--set-env-vars:
+  SIGNER_ROLE: main
+  NETWORK_REVOCATION: "true"
+  ASSET_STORAGE_HOST_ALLOWLIST: <project-ref>.supabase.co
+  SIGNING_KMS_KEY: projects/<key-project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>/cryptoKeyVersions/1
+  SIGNING_CA_URL: https://<ca-issuer>.run.app
+  TRANSCODER_URL: https://<transcoder>.run.app
+  VIDEO_SIGNER_URL: https://<web-signer-video>.run.app
+  VIDEO_QUEUE: projects/<project>/locations/<region>/queues/<queue>
+  VIDEO_QUEUE_CALLER: video-queue@<project>.iam.gserviceaccount.com
+
+--set-secrets:
+  WEB_SIGNER_SHARED_SECRET: web-signer-shared-secret:latest
+  WATERMARK_SIGNER_SECRET: watermark-signer-secret:latest
+  WATERMARK_HMAC: watermark-hmac:latest
+  GEOCODING_API_KEY: web-signer-geocoding-key:latest
+  SENTRY_DSN: web-signer-sentry-dsn:latest
