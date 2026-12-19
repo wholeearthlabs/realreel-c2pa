@@ -121,7 +121,9 @@ describe("verify() against a once-offline-then-drained RealReel fixture", () => 
     // is dropped from the persisted shape (re-verification-only), but the stamp
     // time a viewer renders survives as signature_info.time — and the TSA
     // provider name is lifted onto signature_info.timestamp_authority.
-    expect(update.assertions.some((a) => a.label === "c2pa.time-stamp")).toBe(false);
+    expect(update.assertions.find((a) => a.label === "c2pa.time-stamp")?.data).toEqual({
+      [update.parent_label!]: null,
+    });
     expect(update.signature_info.time).toBeTruthy();
     expect(update.signature_info.timestamp_authority).toBeTruthy();
     // Dropping the token keeps even a drained row a few KB (~5.9 KB kept);
