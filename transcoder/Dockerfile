@@ -24,7 +24,8 @@ RUN apt-get update \
 
 COPY package.json package-lock.json ./
 COPY transcoder/package.json ./transcoder/
-RUN npm ci --omit=dev --ignore-scripts -w transcoder
+RUN npm ci --omit=dev --ignore-scripts -w transcoder \
+  && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
 COPY --from=builder /app/transcoder/dist ./transcoder/dist
 
