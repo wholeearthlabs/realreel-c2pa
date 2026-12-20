@@ -33,7 +33,8 @@ COPY trust-core/package.json ./trust-core/
 COPY verifier/package.json ./verifier/
 COPY transcoder/package.json ./transcoder/
 COPY web-signer/package.json ./web-signer/
-RUN npm ci --omit=dev --ignore-scripts -w trust-core -w verifier -w transcoder -w web-signer
+RUN npm ci --omit=dev --ignore-scripts -w trust-core -w verifier -w transcoder -w web-signer \
+  && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
 COPY --from=builder /app/trust-core/dist ./trust-core/dist
 COPY --from=builder /app/verifier/dist ./verifier/dist
