@@ -47,4 +47,6 @@ USER node
 ENV NODE_ENV=production
 ENV PORT=8080
 EXPOSE 8080
-CMD ["node", "web-signer/dist/server.js"]
+# Node opens only TLS 1.3 connections. The timestamp and OCSP requests come from
+# c2pa-rs and are not affected.
+CMD ["node", "--tls-min-v1.3", "web-signer/dist/server.js"]
