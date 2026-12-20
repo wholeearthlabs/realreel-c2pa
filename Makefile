@@ -108,8 +108,8 @@ deploy-ca-issuer:
 #   make deploy-web-signer-video TAG=web-signer-v0.1.0 [SETTINGS=1]
 #   make deploy-transcoder       TAG=transcoder-v0.1.0 [SETTINGS=1]
 #   make deploy-transcoder-video TAG=transcoder-v0.1.0 [SETTINGS=1]
-WEB_SIGNER := TAG_PREFIX=web-signer-v PUBLISH_WORKFLOW=publish-web-signer-image.yml DEPLOY_ENV=web-signer/deploy.env
-TRANSCODER := TAG_PREFIX=transcoder-v PUBLISH_WORKFLOW=publish-transcoder-image.yml DEPLOY_ENV=transcoder/deploy.env
+WEB_SIGNER := GATE=1 TAG_PREFIX=web-signer-v PUBLISH_WORKFLOW=publish-web-signer-image.yml DEPLOY_ENV=web-signer/deploy.env
+TRANSCODER := GATE=1 TAG_PREFIX=transcoder-v PUBLISH_WORKFLOW=publish-transcoder-image.yml DEPLOY_ENV=transcoder/deploy.env
 PRIVATE := --no-allow-unauthenticated --invoker-iam-check
 DEPLOY = scripts/deploy-service.sh "$(TAG)" $(if $(YES),-y,)
 

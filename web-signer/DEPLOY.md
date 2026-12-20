@@ -80,6 +80,17 @@ make deploy-web-signer       TAG=web-signer-v<semver> SETTINGS=1
 
 Later releases leave out `SETTINGS=1`. Deploy both services of an image together.
 
+### Release gate
+
+Each of these deploys first runs `scripts/check-release-vuln-gate.mjs`.
+`.github/workflows/scan-images.yml` scans the published images with Trivy after
+each publish and weekly, and every vulnerability with a fixed version becomes a
+code scanning alert. The gate fails when an alert has been open longer than its
+severity allows (30 days for CRITICAL and HIGH, 90 for MEDIUM, 180 for LOW) and
+is not in the accepted-risk list, a JSON file outside this repository named by
+`ACCEPTED_VULNERABILITIES` in `deploy.env`. It needs `gh` signed in as someone
+with write access, who alone can read the alerts.
+
 The last three rows of the table are private services. Their access flags are
 passed on every deploy, and then checked: the invoker check is on, ingress is as
 expected, the IAM policy names only the project's own service accounts, and a call
