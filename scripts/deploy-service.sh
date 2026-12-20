@@ -8,9 +8,10 @@
 # deploy` only changes the fields you pass. Use the service's deploy doc when
 # you need to change configuration, not just ship a new version.
 #
-# Two more settings, from a service's make target:
+# Three more settings, from a service's make target:
 #   SETTINGS_FILE  a gcloud flags file to apply too, for a service that has one
 #   DEPLOY_FLAGS   flags to pass on every deploy, which win over the file
+#   GATE=1         run scripts/check-release-vuln-gate.mjs first
 #
 # It deploys the EXACT image the publish workflow built and attested, verifying
 # SLSA provenance first, then copying GHCR -> Artifact Registry by digest (Cloud
@@ -69,6 +70,12 @@ VERSION="${GIT_TAG#"${TAG_PREFIX}"}"
 
 ASSUME_YES=0
 case "${2:-}" in -y|--yes) ASSUME_YES=1 ;; esac
+
+if [ "${GATE:-}" = 1 ]; then
+  info "release gate"
+  node "$(dirname "$0")/check-release-vuln-gate.mjs" ||
+    die "the release gate failed: see above (web-signer/DEPLOY.md, Release gate)"
+fi
 
 # --- required config ---
 : "${GHCR_IMAGE:?set GHCR_IMAGE in deploy.env}"
