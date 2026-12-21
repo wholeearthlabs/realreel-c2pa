@@ -73,7 +73,7 @@ case "${2:-}" in -y|--yes) ASSUME_YES=1 ;; esac
 
 if [ "${GATE:-}" = 1 ]; then
   info "release gate"
-  node "$(dirname "$0")/check-release-vuln-gate.mjs" ||
+  node "$(dirname "$0")/check-release-vuln-gate.mjs" "${TAG_PREFIX%-v}" ||
     die "the release gate failed: see above (web-signer/DEPLOY.md, Release gate)"
 fi
 
