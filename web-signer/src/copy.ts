@@ -47,7 +47,8 @@ const LABELS = new Map<string, Label>([
 /**
  * The post's label, if the token get-watermark-token made seals these fields
  * and hasn't expired. Its format: `<HMAC-SHA256 hex>.<expiry ms>`, and
- * `.labeled-photo` or `.labeled-video` for a labeled post.
+ * `.labeled-photo` or `.labeled-video` for a labeled post. The HMAC covers the
+ * JSON array of the fields, the expiry and the label (`""` when there's none).
  */
 export function checkToken(request: CopyRequest, key: string, now = Date.now()): { label: Label } {
   const refused = () => new SignerError("UNAUTHORIZED", "invalid or expired token", 401);
@@ -57,8 +58,8 @@ export function checkToken(request: CopyRequest, key: string, now = Date.now()):
     throw refused();
   }
   const { mediaId, mediaUrl, username, avatarUrl, url } = request;
-  const sealed = [mediaId, mediaUrl, username, avatarUrl ?? "", url, expiresAt, ...(suffix ? [suffix] : [])];
-  const expected = createHmac("sha256", key).update(sealed.join("|")).digest();
+  const sealed = JSON.stringify([mediaId, mediaUrl, username, avatarUrl ?? "", url, expiresAt, suffix ?? ""]);
+  const expected = createHmac("sha256", key).update(sealed).digest();
   const given = Buffer.from(signature, "hex");
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) throw refused();
   return { label };

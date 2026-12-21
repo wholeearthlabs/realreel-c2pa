@@ -109,8 +109,8 @@ function copyRequest(path = POST, { label = "", expiresAt = Date.now() + 60_000 
     avatarUrl: null,
     url: "https://realreel.xyz/user/river.walks/1",
   };
-  const sealed = [...Object.values(fields).map((v) => v ?? ""), expiresAt, ...(label ? [label] : [])];
-  const signature = createHmac("sha256", tokenKey).update(sealed.join("|")).digest("hex");
+  const sealed = JSON.stringify([...Object.values(fields).map((v) => v ?? ""), String(expiresAt), label]);
+  const signature = createHmac("sha256", tokenKey).update(sealed).digest("hex");
   return { ...fields, token: [signature, expiresAt, ...(label ? [label] : [])].join(".") };
 }
 
