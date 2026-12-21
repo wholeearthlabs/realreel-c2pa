@@ -88,7 +88,8 @@ each publish and weekly, and every vulnerability with a fixed version becomes a
 code scanning alert. The gate fails when an alert has been open longer than its
 severity allows (30 days for CRITICAL and HIGH, 90 for MEDIUM, 180 for LOW) and
 is not in the accepted-risk list, a JSON file outside this repository named by
-`ACCEPTED_VULNERABILITIES` in `deploy.env`. It needs `gh` signed in as someone
+`ACCEPTED_VULNERABILITIES` in `deploy.env`, and when the image hasn't been scanned
+in the last 8 days. It needs `gh` signed in as someone
 with write access, who alone can read the alerts.
 
 The last three rows of the table are private services. Their access flags are
