@@ -16,6 +16,8 @@
 --max-instances: 5
 # A shared video's copy may take 4 minutes to draw.
 --timeout: 300
+# The environment the C2PA security document describes.
+--execution-environment: gen2
 
 --set-env-vars:
   SIGNER_ROLE: main

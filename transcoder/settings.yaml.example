@@ -17,6 +17,8 @@
 --memory: 4Gi
 --max-instances: 3
 --timeout: 300
+# The environment the C2PA security document describes.
+--execution-environment: gen2
 
 --set-env-vars:
   WATERMARK_ASSETS_DIR: /assets
