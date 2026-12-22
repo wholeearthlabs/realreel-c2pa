@@ -120,7 +120,7 @@
     "@types/node": "^26.6.12",
     "@types/piexifjs": "^1.0.0",
     "piexifjs": "^1.0.6",
-    "typescript": "~7.0.2",
+    "typescript": "~7.1.2",
     "vite": "^8.4.4",
     "vitest": "^5.1.2"
   }
