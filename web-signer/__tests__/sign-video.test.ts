@@ -130,7 +130,7 @@ it("keeps the location of a precise post and declares the user's edits", async (
   });
 
   const { upload } = await readUpload(signed.mp4);
-  const digitalSourceType = "http://cv.iptc.org/newscodes/digitalsourcetype/digitalCapture";
+  const digitalSourceType = "http://cv.iptc.org/newscodes/digitalsourcetype/humanEdits";
   expect(actions(upload).slice(1, 3)).toMatchObject([
     {
       action: "c2pa.trimmed",
