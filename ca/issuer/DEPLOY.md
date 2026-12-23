@@ -1,0 +1,70 @@
+# Deploying the certificate issuer
+
+## Environment
+
+The service refuses to start if a required value is missing or malformed, so a
+misconfigured revision never takes traffic.
+
+Required:
+
+- `ISSUER_RELAY_SECRET` (secret): the relay's shared secret.
+- `SUPABASE_URL`, `SUPABASE_ANON_KEY`.
+- `SUPABASE_SECRET_KEYS` or `SUPABASE_SERVICE_ROLE_KEY` (secret).
+- `GCP_KMS_KEY_RESOURCE`: the Claim Signing CA key version.
+- `LEAF_CPL_RECORD_UUID_IOS`, `LEAF_CPL_RECORD_UUID_ANDROID`.
+- `ANDROID_APP_SIGNING_CERT_SHA256`.
+
+For the web-signer, all three or none:
+
+- `WEB_SIGNER_SERVICE_ACCOUNT_ID`: its service account's numeric unique ID.
+- `WEB_SIGNER_KEY_ID`: the base64 SHA-256 of its public key, as printed by
+  `openssl pkey -pubin -in key.pub.pem -outform DER | openssl dgst -sha256 -binary | base64`.
+- `LEAF_CPL_RECORD_UUID_WEB`.
+
+Optional, with defaults in code: `ANDROID_MIN_APP_VERSION_CODE`,
+`APPLE_TEAM_ID`, `APPLE_BUNDLE_ID`, `ANDROID_PACKAGE_NAME`, `LEAF_AIA_*`,
+`LEAF_SUBJECT_*_V2`. When moving issuance from the edge function, carry over
+any of these it sets.
+
+`REALREEL_INTERMEDIATE_CERT_PEM` is optional here: the image bakes in
+[`realreel-claim-signing-ca.pem`](../../verifier/trust-sources/realreel/realreel-claim-signing-ca.pem).
+Never set `GCP_KMS_SA_JSON` on Cloud Run.
+
+The database needs the RPCs the handler already calls, plus `check_rate_limit`
+(see [`rate_limit.ts`](./rate_limit.ts)) and, for the web-signer,
+`record_web_certificate` and read access to `issued_certificates`. Once one
+web-signer certificate is revoked, `lookup_signing_key_revocation` must report every
+certificate of that key as revoked, or the older ones stay trusted.
+
+## Deploy (Cloud Run)
+
+Images are built in CI, never locally. Tagging `ca-issuer-v<semver>` runs
+[`publish-ca-issuer-image.yml`](../../.github/workflows/publish-ca-issuer-image.yml),
+which pushes `ghcr.io/wholeearthlabs/realreel-ca-issuer:<semver>` with SLSA
+build provenance. `make deploy-ca-issuer` deploys only an image whose
+provenance shows that workflow, run for that tag:
+
+```sh
+git tag ca-issuer-v<semver> && git push origin ca-issuer-v<semver>
+make deploy-ca-issuer TAG=ca-issuer-v<semver>   # config: ca/issuer/deploy.env
+```
+
+Deploys are image-only: env, secrets, the service account and scaling carry
+over. The **first** deploy sets them, from the image copied to Artifact
+Registry by digest as in [`ocsp-leaf`](../../ocsp-leaf/DEPLOY.md#deploy-cloud-run):
+
+```sh
+gcloud run deploy realreel-ca-issuer \
+  --image <region>-docker.pkg.dev/<ca-project>/<repo>/ca-issuer:<semver> \
+  --region <region> --project <ca-project> \
+  --service-account <issuer-sa> \
+  --min-instances 0 --max-instances 3 --cpu 1 --memory 512Mi \
+  --set-env-vars SUPABASE_URL=…,SUPABASE_ANON_KEY=…,GCP_KMS_KEY_RESOURCE=…,LEAF_CPL_RECORD_UUID_IOS=…,LEAF_CPL_RECORD_UUID_ANDROID=…,ANDROID_APP_SIGNING_CERT_SHA256=… \
+  --set-secrets SUPABASE_SERVICE_ROLE_KEY=<service-key-secret>:latest,ISSUER_RELAY_SECRET=<relay-secret>:latest \
+  --no-invoker-iam-check
+```
+
+The service account needs only its existing roles on the Claim Signing CA key
+version (sign, view public key) and `roles/secretmanager.secretAccessor` on the
+two secrets. `--no-invoker-iam-check` rather than `--allow-unauthenticated`, for
+the reason given there.

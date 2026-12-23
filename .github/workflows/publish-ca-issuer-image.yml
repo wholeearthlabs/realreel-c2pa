@@ -4,7 +4,7 @@ name: Publish ca-issuer image (GHCR)
 # provenance attached. The issuer signs device certificates with the Claim
 # Signing CA key, so the deployed bytes must be traceable to a commit:
 # scripts/deploy-service.sh refuses to ship a digest whose provenance doesn't
-# verify as this workflow, run for the release tag. See ca/issuer/README.md.
+# verify as this workflow, run for the release tag. See ca/issuer/DEPLOY.md.
 #
 # Mirrors publish-ocsp-leaf-image.yml, minus the version assertion: the issuer
 # has no in-repo version, only its release tag.

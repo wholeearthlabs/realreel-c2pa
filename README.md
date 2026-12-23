@@ -75,26 +75,13 @@ LFS, so install it **before** cloning (or run `git lfs pull` after).
 ```bash
 git clone https://github.com/wholeearthlabs/realreel-c2pa.git && cd realreel-c2pa
 npm install     # installs + links the npm workspaces
-npm test        # every suite: trust-core, verifier, web-signer, ca, pki, ocsp, ocsp-leaf, native bridge
+npm test        # every suite; `npm run test:<workspace>` runs one
+npm run lint
 ```
 
-Per workspace:
-
-```bash
-npm run test:trust-core     # vitest
-npm run test:verifier       # vitest (tsc: npm run typecheck:verifier)
-npm run test:web-signer     # tsc, then vitest
-npm run test:native         # vitest — the native TS bridge
-npm run test:ca             # deno test — likewise test:pki, test:ocsp, test:ocsp-leaf
-npm run lint                # deno lint + fmt, then eslint, across every workspace
-```
-
-The Swift and Kotlin sources build only inside an Expo app, so here only the
-TypeScript bridge builds and runs tests.
-
-To check a real photo, run the
-[`c2patool` steps](./TRUST_ARCHITECTURE.md#verify-a-realreel-photo-yourself) on
-`verifier/__tests__/fixtures/realreel-uploaded.jpg`.
+The media tests also need [a few tools](./web-signer#run-it). The Swift and Kotlin
+sources build only inside an Expo app, so here only the TypeScript bridge builds and
+runs tests.
 
 ## Docs
 

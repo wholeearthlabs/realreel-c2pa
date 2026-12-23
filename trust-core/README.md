@@ -6,8 +6,9 @@
 The shared trust-policy layer of the
 [RealReel C2PA stack](https://github.com/wholeearthlabs/realreel-c2pa): manifest
 shapes, the trust list, action allowlists, and pure policy functions. **No I/O,
-no crypto, no native dependencies** — it starts from a parsed C2PA manifest store
-and applies the policy.
+no crypto, no native dependencies** — it starts from a manifest your C2PA reader has
+already parsed. Chain validation, revocation and attestation checks are the
+[verifier](https://github.com/wholeearthlabs/realreel-c2pa/tree/main/verifier)'s.
 
 ```
           ┌──────────────────────────────┐
@@ -24,9 +25,8 @@ and applies the policy.
 ```
 
 **Why it exists:** the client preflight and the server verifier must agree. When
-they drift, the preflight passes and the server rejects — the exact failure the
-preflight exists to prevent. One package keeps them in lockstep by construction,
-and keeps what RealReel considers a trusted capture readable and auditable.
+they drift, the preflight passes and the server rejects. One package keeps them in
+lockstep.
 
 ## Install
 
@@ -72,16 +72,6 @@ findGenerativeAiSource(store); // GenerativeAiSource | null
 | `@realreel/c2pa-trust-core/trust-list`    | `TRUSTED_ISSUERS`, the curated trusted-camera list, and lookup helpers.   |
 | `@realreel/c2pa-trust-core/upload`        | What every uploader shares: the preflight gate, location rules, and how edits and dropped metadata are declared. |
 | `@realreel/c2pa-trust-core/trust-anchors` | `CLIENT_TRUST_ANCHORS`, the signer roots and timestamp roots for ingest — its own subpath so the PEM bundles stay out of every other import. |
-
-## What's not here
-
-Anything that needs I/O, crypto, or platform bindings:
-
-- **Certificate-chain and hash-assertion validation** — server-side, in c2pa-node.
-- **Revocation lookup** — server-side, against the certificate ledger.
-- **Upload-time app attestation** (App Attest / Play Integrity) — server-side.
-- **Reading a manifest from bytes** — the caller's job (c2pa-ios / c2pa-android
-  on the client, c2pa-node on the server).
 
 ## License
 

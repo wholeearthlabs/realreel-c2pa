@@ -52,21 +52,9 @@ Request shapes are in [`src/server.ts`](./src/server.ts) and
 
 ## Deploy
 
-One image, two Cloud Run services (`SIGNER_ROLE=main` and `video`) and a Cloud
-Tasks queue between them. [`DEPLOY.md`](./DEPLOY.md) covers them and the
-transcoder.
-
-Both sign with a Cloud KMS key version (`SIGNING_KMS_KEY`) and get its
-certificate from the [CA issuer](../ca/issuer) (`SIGNING_CA_URL`), at startup and
-again to renew it.
-
-Set `NETWORK_REVOCATION=true` on both, as on the verifier. They then ask the
-camera vendor's OCSP responder about each Pixel or ProofMode capture before
-signing. Neither starts in production without an explicit `true` or `false`.
-
-The watermark service calls `/watermark` on the main service with a secret of its
-own (`WATERMARK_SIGNER_SECRET`), and each request carries a token that
-`get-watermark-token` sealed with `WATERMARK_HMAC`.
+One image runs as two Cloud Run services, for photos and for videos, with a Cloud
+Tasks queue between them. [`DEPLOY.md`](./DEPLOY.md) covers them, their settings and
+the transcoder.
 
 ## Run it
 

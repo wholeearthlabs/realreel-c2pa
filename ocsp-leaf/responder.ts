@@ -2,8 +2,7 @@
 // sibling of the pre-signed ICA-status Worker in ../ocsp/. Leaf status is
 // high-cardinality (one serial per enrolled device key) and changes with
 // revocations, so responses are built and KMS-signed per request instead of
-// pre-signed into KV — see ../ocsp/README.md's "leaf status" note and the
-// deployment shape in ./README.md.
+// pre-signed into KV — see ./README.md.
 //
 // This module is pure: request parsing, issuer matching, status → DER
 // response building, with the ledger lookup and the KMS signature injected.

@@ -8,7 +8,7 @@
 #
 # Auth: Workload Identity Federation (no long-lived GCP key in GitHub). The
 # ocsp-refresh service account holds roles/cloudkms.signer on the
-# realreel-ocsp-root key ONLY — see ocsp/README.md for the one-time GCP and
+# realreel-ocsp-root key ONLY — see ocsp/DEPLOY.md for the one-time GCP and
 # repo-secret setup.
 #
 # Status is STICKY: an explicit dispatch persists it to the `ica-status` key
@@ -225,7 +225,7 @@ jobs:
               '`ica-status` KV key by hand before the next scheduled run re-signs the old status.',
               '', '```', output.trim() || '(no output captured)', '```', '',
               `Run: ${runUrl}`, '',
-              'Runbook: `ocsp/README.md` § Refresh job.',
+              'Runbook: `ocsp/DEPLOY.md`.',
             ].join('\n');
             const { data: existing } = await github.rest.issues.listForRepo({
               owner: context.repo.owner, repo: context.repo.repo, labels: 'ocsp', state: 'open',
