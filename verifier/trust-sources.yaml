@@ -15,7 +15,9 @@
 # To add a source:
 #   1. Register the entry in
 #      trust-core/src/trust-list/trusted-issuers.ts
-#      (id + displayName + issuerMatch + rootCommonName).
+#      (id + displayName + issuerMatch + rootCommonName). Pin the
+#      signer's common name too (commonNameMatch), or anything else the
+#      vendor signs under the same organization counts as this camera.
 #   2. Append an entry here with the matching `id` and the
 #      verifier-specific policy fields below.
 #   3. Commit the root PEM at trust-sources/<id>/root.pem.

@@ -1,226 +1,36 @@
 # realreel-ocsp
 
 Cloudflare Worker answering **RFC 6960 OCSP** for the RealReel C2PA CA at
-`http://ocsp.realreel.xyz`. Operated by Whole Earth Labs LLC. It's the URL in
-the Claim Signing ICA's `AIA: OCSP` extension, so it must answer 24×7 (C2PA
-Certificate Policy §4.11, §9.6.1(5)).
+`http://ocsp.realreel.xyz`, the OCSP URL in the intermediate and leaf certificates.
+
+Deploying, the refresh job's setup, rotation and revocation are in
+[`DEPLOY.md`](./DEPLOY.md).
 
 ## How it works
 
-The Worker is authoritative for exactly one certificate, the Claim Signing ICA,
-whose status essentially never changes — so nothing signs at request time.
+The Worker answers for one certificate itself, the Claim Signing ICA. That status
+almost never changes, so nothing signs at request time:
 
-1. **A daily refresh job** ([`refresh-ocsp.yml`](../.github/workflows/refresh-ocsp.yml))
-   runs [`build-ocsp-responses.ts`](./build-ocsp-responses.ts): it builds `good`
-   responses for the ICA's CertID (SHA-1 and SHA-256 — every hash a client may
-   use), signs them via **Cloud KMS** with the `realreel-ocsp-root` key
-   (P-384, ecdsa-with-SHA384), self-verifies, cross-verifies with openssl, and publishes
-   the DER to **Workers KV** (`response:sha1` / `response:sha256`).
-2. **The Worker** ([`router.ts`](./router.ts)) parses each request (GET
-   base64-in-path per RFC 6960 A.1, or POST `application/ocsp-request`) and
-   matches its CertID against the ICA, with hashes derived at runtime from the
-   trust-source PEMs:
+1. A [daily job](../.github/workflows/refresh-ocsp.yml) signs responses with Cloud
+   KMS, checks them with openssl and publishes them to Workers KV. Each is valid
+   for 7 days, so a few missed runs do no harm.
+2. The Worker matches each request's CertID and returns the stored response.
 
-   | Request                                  | Answer                                                         |
-   | ---------------------------------------- | -------------------------------------------------------------- |
-   | CertID names the ICA (SHA-1 / SHA-256)   | the pre-signed response from KV                                |
-   | CertID's **issuer** is the ICA (a leaf)  | relayed to [`../ocsp-leaf/`](../ocsp-leaf/) when `LEAF_RESPONDER_ORIGIN` is set; `unauthorized` otherwise |
-   | Any other CertID, or a multi-cert request | `unauthorized` — never `good` for arbitrary serials           |
-   | Unparseable                              | `malformedRequest`                                             |
-   | KV unpopulated                           | `internalError`                                                |
+| Request                                   | Answer                                              |
+| ----------------------------------------- | --------------------------------------------------- |
+| Names the ICA (SHA-1 or SHA-256 CertID)   | the pre-signed response                             |
+| Names a certificate the ICA issued        | relayed to [`ocsp-leaf`](../ocsp-leaf), which signs live |
+| Any other CertID, or several at once      | `unauthorized`, never `good` for an unknown serial  |
+| Unparseable                               | `malformedRequest`                                  |
+| No response in KV, or the relay failed    | `internalError`                                     |
 
-   A SHA-384/512 ICA CertID answers `unauthorized` (RFC 5019 §2.1.1 mandates
-   SHA-1, and every known client uses SHA-1 or SHA-256); closing that gap means
-   pre-signing two more responses. The leaf relay sends the
-   `LEAF_RELAY_SECRET` Worker secret (`npx wrangler secret put LEAF_RELAY_SECRET`)
-   as `x-realreel-relay-secret`; if it's missing or stale, the origin answers 403
-   and this Worker returns `internalError`.
-3. **Responses embed** `realreel-ocsp-responder-1.pem` (EKU `id-kp-OCSPSigning` +
-   `id-pkix-ocsp-nocheck`, issued by the root), so validators see a
-   root-delegated responder. `nextUpdate` is **7 days** out against a daily
-   refresh, so ~6 missed runs still serve valid responses. Request nonces are
-   ignored — pre-signed responses can't echo them; standard RFC 5019 operation
-   (openssl warns, then verifies).
+Request nonces are ignored, because a pre-signed response can't echo one.
 
-Status questions it doesn't answer get the unsigned 5-byte
-`OCSPResponse{responseStatus}` forms, which RFC 6960 §4.2.1 defines so
-responders never sign for certificates they don't cover.
+The Worker imports its certificates from `../verifier/trust-sources/realreel/`, so
+it can't drift from the verifier's trust anchors.
 
-**Why not a live signer?** Per-request KMS signing needs an always-on service
-holding a signing identity on the hot path. That's the right shape for
-high-cardinality, dynamic **leaf** status — which is what
-[`../ocsp-leaf/`](../ocsp-leaf/) is, reached through this Worker's relay. For one
-never-changing ICA, static pre-signed bytes are cheaper, safer, and keep
-private-key operations off the serving path.
-
-## Source of truth and tests
-
-The Worker imports the PEMs from `../verifier/trust-sources/realreel/` (no
-copies live here), so CertID matching can't drift from the verifier's trust
-anchors. Tests pin the router to request bytes generated by **openssl** (an
-independent RFC 6960 implementation) and round-trip built responses through the
-router; the encoder was also validated with `openssl ocsp -respin`.
+## Tests
 
 ```bash
 npm run test:ocsp   # from the repo root
 ```
-
-The weekly `verifier/scripts/audit-trust-anchors.ts` cron watches the ICA and
-the responder cert for expiry. The responder uses tight thresholds (WARN < 60 d,
-CRIT < 21 d) because it's re-issued **annually** in a root mini-ceremony (app
-repo: `docs/runbooks/c2pa-ca-key-ceremony-design.md`).
-
-## Deploy (one-time)
-
-Needs the `realreel.xyz` zone on this Cloudflare account and wrangler auth
-(`npx wrangler login`). The free plan is enough.
-
-```bash
-cd ocsp
-deno install                                   # materializes node_modules for bundling
-npx wrangler kv namespace create OCSP_RESPONSES
-#   → paste the returned id into wrangler.toml kv_namespaces
-npx wrangler deploy
-```
-
-`custom_domain = true` provisions DNS + edge TLS for `ocsp.realreel.xyz` on the
-first deploy.
-
-**Run `deno install` before every redeploy.** wrangler bundles from
-`node_modules`, not the import map, so after a pin change a stale checkout ships
-the old package with no error.
-
-### Cloudflare zone settings (load-bearing)
-
-- **Always Use HTTPS must be OFF for this host.** OCSP clients (openssl, c2pa-rs)
-  don't follow redirects, so a 301 to https breaks them outright — stricter than
-  `pki/`, whose AIA fetchers do follow. Disable it with a Configuration Rule for
-  `ocsp.realreel.xyz`, or keep the zone-level toggle off.
-- **Bot Fight Mode / Browser Integrity Check / a raised Security Level** must not
-  challenge this host: OCSP clients send unusual or empty User-Agents and would
-  get an HTML challenge where DER belongs. Exempt the host as for `pki/`, then
-  prove it with the `curl -A ''` check under [Verify](#verify).
-
-## Refresh job setup (one-time)
-
-GitHub Actions authenticates to GCP via **Workload Identity Federation** — no
-long-lived GCP credential exists anywhere. In the CA's GCP project:
-
-```bash
-PROJECT_ID=<the CA GCP project>   # concrete value: app repo, docs/plans/C2PA_CONFORMANCE_AND_CA.md
-PROJECT_NUMBER=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')
-REPO=wholeearthlabs/realreel-c2pa
-
-gcloud services enable iamcredentials.googleapis.com sts.googleapis.com \
-  --project="$PROJECT_ID"
-
-# Dedicated service account for the refresh job.
-gcloud iam service-accounts create ocsp-refresh \
-  --project="$PROJECT_ID" --display-name="OCSP response refresh (GitHub Actions)"
-
-# The standing signer grant, scoped to the RESPONDER key only. (The root key
-# deliberately has no standing signer; this key exists to sign on a schedule.)
-gcloud kms keys add-iam-policy-binding realreel-ocsp-root \
-  --project="$PROJECT_ID" --keyring=realreel-ca-v2 --location=us \
-  --member="serviceAccount:ocsp-refresh@$PROJECT_ID.iam.gserviceaccount.com" \
-  --role=roles/cloudkms.signer
-
-# GitHub OIDC federation, locked to this repository.
-gcloud iam workload-identity-pools create github-actions \
-  --project="$PROJECT_ID" --location=global --display-name="GitHub Actions"
-
-gcloud iam workload-identity-pools providers create-oidc github \
-  --project="$PROJECT_ID" --location=global \
-  --workload-identity-pool=github-actions \
-  --issuer-uri="https://token.actions.githubusercontent.com" \
-  --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository" \
-  --attribute-condition="assertion.repository == '$REPO'"
-
-gcloud iam service-accounts add-iam-policy-binding \
-  "ocsp-refresh@$PROJECT_ID.iam.gserviceaccount.com" \
-  --project="$PROJECT_ID" --role=roles/iam.workloadIdentityUser \
-  --member="principalSet://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/github-actions/attribute.repository/$REPO"
-```
-
-Then set these under Settings → Secrets and variables → Actions:
-
-| Kind     | Name                               | Value                                                                                             |
-| -------- | ---------------------------------- | ------------------------------------------------------------------------------------------------- |
-| variable | `GCP_WORKLOAD_IDENTITY_PROVIDER`   | `projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/github-actions/providers/github` |
-| variable | `GCP_OCSP_REFRESH_SERVICE_ACCOUNT` | `ocsp-refresh@<PROJECT_ID>.iam.gserviceaccount.com`                                               |
-| variable | `CLOUDFLARE_ACCOUNT_ID`            | the Cloudflare account id                                                                         |
-| secret   | `CLOUDFLARE_API_TOKEN`             | token with **Account → Workers KV Storage: Edit**                                                 |
-
-### Manual / first refresh (local)
-
-Any identity holding `cloudkms.signer` on the responder key can run the job — e.g.
-a temporary user grant (owner does **not** imply KMS signing):
-
-```bash
-gcloud kms keys add-iam-policy-binding realreel-ocsp-root \
-  --project="$PROJECT_ID" --keyring=realreel-ca-v2 --location=us \
-  --member="user:$(gcloud config get-value account)" --role=roles/cloudkms.signer
-
-cd ocsp
-deno run --allow-read --allow-write --allow-env --allow-run=gcloud \
-  build-ocsp-responses.ts --out-dir out
-
-# Independent openssl check BEFORE publishing (the workflow runs the same;
-# repeat with -sha256 and response-sha256.der):
-openssl ocsp -issuer ../verifier/trust-sources/realreel/realreel-c2pa-root.pem \
-  -cert ../verifier/trust-sources/realreel/realreel-claim-signing-ca.pem \
-  -respin out/response-sha1.der -no_nonce \
-  -CAfile ../verifier/trust-sources/realreel/realreel-c2pa-root.pem
-# → Response verify OK; status matches what you built
-
-npx wrangler kv key put response:sha1   --path out/response-sha1.der   --binding OCSP_RESPONSES --remote
-npx wrangler kv key put response:sha256 --path out/response-sha256.der --binding OCSP_RESPONSES --remote
-
-gcloud kms keys remove-iam-policy-binding realreel-ocsp-root \
-  --project="$PROJECT_ID" --keyring=realreel-ca-v2 --location=us \
-  --member="user:$(gcloud config get-value account)" --role=roles/cloudkms.signer
-```
-
-## Verify
-
-```bash
-CERTS=verifier/trust-sources/realreel
-openssl ocsp -issuer "$CERTS/realreel-c2pa-root.pem" \
-  -cert "$CERTS/realreel-claim-signing-ca.pem" \
-  -url http://ocsp.realreel.xyz -resp_text -no_nonce \
-  -CAfile "$CERTS/realreel-c2pa-root.pem"
-# → Response verify OK ; realreel-claim-signing-ca.pem: good
-#   signed by CN=RealReel OCSP Responder 1 (P-384, root-delegated)
-
-# The bot-exemption proof: an empty User-Agent must still get DER, not a challenge.
-curl -s -A '' "http://ocsp.realreel.xyz/$(openssl ocsp \
-  -issuer "$CERTS/realreel-c2pa-root.pem" -cert "$CERTS/realreel-claim-signing-ca.pem" \
-  -no_nonce -reqout /dev/stdout | base64)" | openssl ocsp -respin /dev/stdin -resp_text -noverify | head -5
-```
-
-After every publish, the refresh workflow re-proves the live endpoint
-(`verify-live` in `refresh-ops.ts`: POST and GET must both serve bytes identical
-to the just-published response) and opens a tracking issue (label `ocsp`) on any
-failure. `refresh-ops.ts` also carries the workflow's status resolve/persist
-logic, so the YAML stays thin `deno run` steps.
-
-## Rotation and revocation
-
-- **Responder cert re-issue (annual):** replace
-  `verifier/trust-sources/realreel/realreel-ocsp-responder-1.pem` with the newly
-  ceremony-issued cert; the next refresh embeds and verifies against it. If the
-  ceremony minted a new **key version**, also bump `KEY_VERSION_DEFAULT` in
-  `build-ocsp-responses.ts`. Nothing in the Worker changes.
-- **ICA compromise (revoke ≤ 72 h, CP §3.6):** dispatch *Refresh OCSP responses*
-  with `status=revoked`, a `revocation_time`, and optionally
-  `revocation_reason=1` (keyCompromise). The status is **sticky**: once the live
-  check passes, the workflow persists it to the `ica-status` KV key, and every
-  scheduled run re-signs it with a fresh validity window. Edge caches expire
-  within an hour (`max-age=3600`). Only an explicit `status=good` dispatch
-  restores `good` — neither a scheduled run nor the dispatch default (`inherit`)
-  can flip it. `ica-status` is workflow-managed; touch it by hand only in
-  recovery (`wrangler kv key put ica-status … --binding OCSP_RESPONSES --remote`).
-- **ICA rotation (new ICA under the same root):** CertID targets come from
-  `realreel-claim-signing-ca.pem` at runtime, so updating that PEM (the `pki/`
-  rotation step) re-points this responder automatically; run a refresh so the
-  pre-signed responses match the new serial.

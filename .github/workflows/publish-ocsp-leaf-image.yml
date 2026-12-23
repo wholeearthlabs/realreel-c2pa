@@ -4,7 +4,7 @@ name: Publish ocsp-leaf image (GHCR)
 # build provenance attached. The responder signs OCSP responses with the CA
 # hierarchy's delegated key, so the deployed bytes must be traceable to a commit
 # — scripts/deploy-service.sh refuses to ship a digest whose provenance doesn't
-# verify. See ocsp-leaf/README.md § Deploy.
+# verify. See ocsp-leaf/DEPLOY.md.
 #
 # Mirrors publish-verifier-image.yml, minus the draft Release: ocsp-leaf has no
 # changelog to draw notes from (it's Deno, outside Changesets — see RELEASING.md).

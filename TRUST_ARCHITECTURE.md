@@ -210,7 +210,7 @@ capture:
 
 As more cameras ship native C2PA, their roots can be added the same way — a root
 PEM, a dispatcher entry, and a verification policy (see
-[`verifier/README.md`](./verifier/README.md)). The trust list is declarative
+[`trust-sources.yaml`](./verifier/trust-sources.yaml)). The trust list is declarative
 (`verifier/trust-sources.yaml` + `trust-core`'s `TRUSTED_ISSUERS`), so the client
 gate and the server verifier can't drift on what counts as a trusted capture.
 
@@ -297,6 +297,3 @@ assumptions are explicit.
 | Verifier microservice | `verifier/` |
 | Native capture-signing (iOS / Android) | `native/` |
 | Enrollment / CA + attestation validators | `ca/` |
-
-For the verifier's trust-list format, single-profile dispatch, and deployment,
-see [`verifier/README.md`](./verifier/README.md).

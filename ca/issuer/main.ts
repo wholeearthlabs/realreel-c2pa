@@ -8,7 +8,7 @@
 // web-signer requests directly.
 //
 // Env: ISSUER_RELAY_SECRET (required) and PORT, plus everything the handlers
-// read, listed in README.md.
+// read, listed in DEPLOY.md.
 
 import {
   androidMinAppVersionCodeFromEnv,

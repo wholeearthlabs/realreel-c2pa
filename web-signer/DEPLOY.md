@@ -19,6 +19,10 @@ Copy each example and fill it in. The copies are gitignored.
   service's size, variables and secrets. What the variables mean is in
   [`src/config.ts`](./src/config.ts).
 
+Set `NETWORK_REVOCATION=true` on both web-signer services, as on the verifier. They
+then ask the camera vendor's OCSP responder about each third-party capture before
+signing. Neither starts in production without an explicit `true` or `false`.
+
 A deploy changes only the image. With `SETTINGS=1` it also applies the settings
 file, which replaces the service's variables and secrets. The first deploy of a
 service needs it. Ephemeral disks need `gcloud` 587 or later.
@@ -40,7 +44,7 @@ a service with internal ingress only from its own project.
    | The transcoder's (both services) | Read access to the three watermark secrets, nothing else                                                                                                                                                                                                    |
 
 3. Create the signing key in Cloud KMS (`EC_SIGN_P384_SHA384`, HSM), and allow it
-   and the web-signer's account on the [CA issuer](../ca/issuer/README.md#environment),
+   and the web-signer's account on the [CA issuer](../ca/issuer/DEPLOY.md#environment),
    which issues and renews the certificate.
 4. Create the queue:
 

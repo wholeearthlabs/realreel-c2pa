@@ -1,6 +1,6 @@
 // HTTP entry point for the leaf-status OCSP responder — a small Cloud Run
-// service beside the verifier (see README.md for deploy + how requests reach
-// it from ocsp.realreel.xyz). Wires the pure core in responder.ts to:
+// service beside the verifier (see README.md for how requests reach it from
+// ocsp.realreel.xyz, DEPLOY.md for deploy). Wires the pure core in responder.ts to:
 //
 //   * the issued_certificates ledger (lookup_signing_key_revocation, read
 //     with the verifier's read-only DATABASE_URL), and
@@ -326,7 +326,7 @@ Deno.serve({ port }, async (req) => {
   }
   // Gated: everything below spends a ledger lookup and maybe a KMS signature.
   // The probes above stay open — gating them would carry the secret in the
-  // revision spec via the probe's httpGet.httpHeaders. README covers the
+  // revision spec via the probe's httpGet.httpHeaders. DEPLOY.md covers the
   // residual that leaves (/healthz/ready is an unauthenticated DB round-trip).
   if (!relayAuthorized(req, relaySecret)) {
     return new Response("forbidden", { status: 403 });

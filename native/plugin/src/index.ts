@@ -21,8 +21,11 @@ import * as path from 'path';
 //
 // NOTE (reference implementation): this is the Podfile/CocoaPods integration
 // that ships in RealReel production today. React Native's `spm_dependency`
-// podspec helper doesn't yet support a second pod importing the same package
-// (see the README's Roadmap), so the plugin remains the reliable path.
+// podspec helper (0.88) doesn't support a second pod importing the same package,
+// such as an app's own module that reads manifests with `C2PA`: it rewrites the
+// moved module map path only for the app target, so that pod can't find it, and
+// two such pods' module maps clash. Once React Native handles both, the podspec
+// can declare the packages and this injection can go.
 
 // Upstream renamed c2pa-ios → c2pa-swift (same repo; the old URL only
 // redirects). Package and product are still `C2PA`.
@@ -53,8 +56,8 @@ const SWIFT_CERT_PODFILE_SENTINEL = '# swift-certificates-spm-pod-attach';
 // at ios/C2PA.version. The compiled plugin lives at <pkg>/plugin/build/index.js,
 // so the sentinel is two directories up.
 //
-// This is the one value here read from a file and hand-edited (see the README's
-// "Updating the C2PA version") rather than a trusted in-source literal, and it
+// This is the one value here read from a file and hand-edited (see
+// native/UPDATING.md) rather than a trusted in-source literal, and it
 // gets interpolated into the install-time Ruby below (buildAttachSnippet's
 // `'version' => '...'`). Validate it as a strict version so a stray quote or
 // newline from a typo/bad merge fails the prebuild loudly instead of injecting

@@ -1,7 +1,7 @@
 # realreel-pki
 
 Cloudflare Worker that publishes the **RealReel C2PA CA**'s public certificates
-at `pki.realreel.xyz`. Operated by Whole Earth Labs LLC.
+at `pki.realreel.xyz`.
 
 ## What it serves
 
@@ -9,23 +9,17 @@ at `pki.realreel.xyz`. Operated by Whole Earth Labs LLC.
 | -------------------------------- | ------------------------- | ------------------------------------------ |
 | `/realreel-c2pa-root.cer`        | `application/pkix-cert`   | root, DER — the ICA's AIA `caIssuers` target |
 | `/realreel-c2pa-root.pem`        | `application/x-pem-file`  | root, PEM                                  |
-| `/realreel-claim-signing-ca.cer` | `application/pkix-cert`   | ICA, DER — new-hierarchy leaves' AIA `caIssuers` target |
+| `/realreel-claim-signing-ca.cer` | `application/pkix-cert`   | ICA, DER — the leaves' AIA `caIssuers` target |
 | `/realreel-claim-signing-ca.pem` | `application/x-pem-file`  | ICA, PEM                                   |
 | `/`                              | `text/html`               | index (shows the root SHA-256)             |
 
-RealReel-signed manifests carry the full chain (leaf + Claim Signing ICA)
-in-band, so validators normally need only the anchor. The AIA `caIssuers`
-pointers let a party missing a link fetch it here: a leaf points at the ICA,
-the ICA at the root.
+Manifests carry the leaf and ICA certificates themselves, so most validators never
+fetch these. Responses are CORS-open for validators that run in a browser.
 
-Responses are CORS-open (`access-control-allow-origin: *`) for browser-based
-C2PA validators. Public certificates only — the CA keys live in a Cloud KMS HSM.
+The Worker imports the PEMs from `../verifier/trust-sources/realreel/`, so it can't
+drift from the verifier's trust anchors.
 
-## Source of truth and tests
-
-The Worker imports the PEMs from `../verifier/trust-sources/realreel/` (no
-copies live here) and derives the DER and fingerprint at request time, so the
-published bytes can't drift from the verifier's trust anchors.
+## Tests
 
 ```bash
 npm run test:pki   # from the repo root
