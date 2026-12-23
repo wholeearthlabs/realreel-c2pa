@@ -18,9 +18,8 @@ export {
 } from "./gps.js";
 
 export {
+  HUMAN_EDITS,
   orientationAction,
-  stage2DigitalSourceType,
-  type DigitalSourceTypeUri,
   type OrientationAction,
   type OrientationParameters,
 } from "./actions.js";

@@ -1,25 +1,11 @@
 // The upload actions whose content depends on the capture or the user's edits.
 
-/** The two vocabularies a digitalSourceType may come from (C2PA 2.4 §18.15.4.4). */
-export type DigitalSourceTypeUri =
-  | `http://cv.iptc.org/newscodes/digitalsourcetype/${string}`
-  | `http://c2pa.org/digitalsourcetype/${string}`;
-
-const DIGITAL_CAPTURE: DigitalSourceTypeUri =
-  "http://cv.iptc.org/newscodes/digitalsourcetype/digitalCapture";
-
-/** Either URI scheme: the spec's CDDL comment spells IPTC's with https. */
-const DIGITAL_SOURCE_TYPE_TERM_RE =
-  /^https?:\/\/(cv\.iptc\.org\/newscodes|c2pa\.org)\/digitalsourcetype\/([A-Za-z]+)$/;
-
-/** The capture's digitalSourceType in canonical spelling, or `digitalCapture`
- * when it declares none from the allowed vocabularies. */
-export function stage2DigitalSourceType(parent: string | null): DigitalSourceTypeUri {
-  const match = parent?.match(DIGITAL_SOURCE_TYPE_TERM_RE);
-  return match
-    ? (`http://${match[1]}/digitalsourcetype/${match[2]}` as DigitalSourceTypeUri)
-    : DIGITAL_CAPTURE;
-}
+/**
+ * The digitalSourceType of an edit the person made: a rotation, mirror or trim.
+ * It says how the edit was made, so the capture's own type is never copied
+ * here. That stays in the capture's manifest.
+ */
+export const HUMAN_EDITS = "http://cv.iptc.org/newscodes/digitalsourcetype/humanEdits";
 
 /** A clockwise rotation, then a mirror of the rotated result. At least one is present. */
 export type OrientationParameters =
@@ -28,7 +14,7 @@ export type OrientationParameters =
 
 export interface OrientationAction {
   action: "c2pa.orientation";
-  digitalSourceType: DigitalSourceTypeUri;
+  digitalSourceType: typeof HUMAN_EDITS;
   description: string;
   parameters: OrientationParameters;
 }
@@ -38,16 +24,12 @@ export interface OrientationAction {
  * action because the spec leaves the actions array unordered (§18.15.1), and a
  * quarter turn then a mirror differs from the reverse.
  */
-export function orientationAction(
-  rotation: number,
-  mirrored: boolean,
-  digitalSourceType: DigitalSourceTypeUri,
-): OrientationAction | null {
+export function orientationAction(rotation: number, mirrored: boolean): OrientationAction | null {
   if (rotation === 0) {
     if (!mirrored) return null;
     return {
       action: "c2pa.orientation",
-      digitalSourceType,
+      digitalSourceType: HUMAN_EDITS,
       description: "Mirrored horizontally",
       parameters: { "org.realreel.flip": "horizontal" },
     };
@@ -56,7 +38,7 @@ export function orientationAction(
   const rotated = `Rotated ${angle}° clockwise`;
   return {
     action: "c2pa.orientation",
-    digitalSourceType,
+    digitalSourceType: HUMAN_EDITS,
     description: mirrored ? `${rotated}, then mirrored horizontally` : rotated,
     parameters: mirrored
       ? { "org.realreel.angle": angle, "org.realreel.flip": "horizontal" }

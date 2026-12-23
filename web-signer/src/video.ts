@@ -150,7 +150,6 @@ export async function signGatedVideo(
         version: deps.version,
         capture,
         declared: declareVideo(
-          capture,
           trim,
           edits.rotation,
           clip,

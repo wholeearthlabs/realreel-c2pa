@@ -307,8 +307,7 @@ export type DigitalSourceTypeUri =
   | `http://cv.iptc.org/newscodes/digitalsourcetype/${string}`
   | `http://c2pa.org/digitalsourcetype/${string}`;
 
-/** The IPTC value for a plain sensor capture — the fallback callers use when
- *  the parent's own `c2pa.created` action carries no digitalSourceType. */
+/** The IPTC value for a plain sensor capture. */
 export const DIGITAL_SOURCE_TYPE_DIGITAL_CAPTURE =
   'http://cv.iptc.org/newscodes/digitalsourcetype/digitalCapture' as const;
 
@@ -341,12 +340,10 @@ export type OrientationParameters =
  * `digitalSourceType`: the Program requires it on every pre-defined action in
  * a created assertion except a named exemption list. `c2pa.orientation` and
  * `c2pa.trimmed` are not exempt and carry it as a required field; the rest of
- * this union is exempt. Callers propagate the PARENT capture's own value (its
- * `c2pa.created` digitalSourceType — a Pixel is `computationalCapture`,
- * RealReel's camera `digitalCapture`) so the type describes the content being
- * acted on; DIGITAL_SOURCE_TYPE_DIGITAL_CAPTURE is the fallback for a parent
- * that declares none. Never on `c2pa.opened` (the Program prohibits it there;
- * c2pa-rs owns that action anyway).
+ * this union is exempt. The value says how the edit was made, `humanEdits` for
+ * a person's rotation, mirror or trim, and never repeats the capture's own.
+ * Never on `c2pa.opened` (the Program prohibits it there; c2pa-rs owns that
+ * action anyway).
  *
  * Add new action codes by extending this union. Keep parameter shapes
  * minimal — verifiers don't branch on parameter contents (the trust claim

@@ -56,7 +56,6 @@ describe("evaluateCaptureForUpload: accepted", () => {
       captureLabel: "capture",
       parentAssertionHasGps: true,
       parentAssertionCoords: { latitude: 40.6892, longitude: -74.0445 },
-      parentDigitalSourceType: `${IPTC}computationalCapture`,
     });
   });
 

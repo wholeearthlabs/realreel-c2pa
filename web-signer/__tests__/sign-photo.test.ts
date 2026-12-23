@@ -106,7 +106,7 @@ describe("signPhoto", () => {
       "c2pa.transcoded",
     ]);
     expect(actions(upload)[1]).toMatchObject({
-      digitalSourceType: "http://cv.iptc.org/newscodes/digitalsourcetype/digitalCapture",
+      digitalSourceType: "http://cv.iptc.org/newscodes/digitalsourcetype/humanEdits",
       parameters: { "org.realreel.angle": 90, "org.realreel.flip": "horizontal" },
     });
     expect(assertion(upload, "c2pa.metadata")).toMatchObject({

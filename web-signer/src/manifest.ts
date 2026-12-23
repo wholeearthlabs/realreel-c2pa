@@ -10,9 +10,9 @@ import {
   type LocationLevel,
 } from "@realreel/c2pa-trust-core";
 import {
+  HUMAN_EDITS,
   orientationAction,
   selectRedactParentAssertionLabels,
-  stage2DigitalSourceType,
   type CaptureGateResult,
   type GpsCoordinates,
 } from "@realreel/c2pa-trust-core/upload";
@@ -134,9 +134,6 @@ export function buildCopyManifest(
   } as unknown as Manifest;
 }
 
-const orientation = (capture: Capture, rotation: number, mirrored: boolean) =>
-  orientationAction(rotation, mirrored, stage2DigitalSourceType(capture.parentDigitalSourceType));
-
 const resized = ({ width, height }: { width: number; height: number }) => ({
   action: "c2pa.resized.proportional",
   parameters: { "org.realreel.width": width, "org.realreel.height": height },
@@ -144,7 +141,6 @@ const resized = ({ width, height }: { width: number; height: number }) => ({
 
 /** `gps` is signed only for a precise post. */
 export function declarePhoto(
-  capture: Capture,
   edits: PhotoEdits,
   photo: ProcessedPhoto,
   gps: GpsCoordinates | null,
@@ -152,7 +148,7 @@ export function declarePhoto(
   return {
     format: "image/jpeg",
     edits: [
-      orientation(capture, edits.rotation, edits.mirrored),
+      orientationAction(edits.rotation, edits.mirrored),
       resized(photo),
       {
         action: "c2pa.transcoded",
@@ -165,7 +161,6 @@ export function declarePhoto(
 }
 
 export function declareVideo(
-  capture: Capture,
   /** Null when the clip is the whole video. */
   trim: { start: number; end: number } | null,
   rotation: number,
@@ -179,10 +174,10 @@ export function declareVideo(
     edits: [
       trim && {
         action: "c2pa.trimmed",
-        digitalSourceType: stage2DigitalSourceType(capture.parentDigitalSourceType),
+        digitalSourceType: HUMAN_EDITS,
         parameters: { "org.realreel.start": trim.start, "org.realreel.end": trim.end },
       },
-      orientation(capture, rotation, false),
+      orientationAction(rotation, false),
       clip.resized ? resized(clip) : null,
       TO_MP4,
     ].filter((edit) => edit !== null),

@@ -139,7 +139,6 @@ export async function signGatedPhoto(
         version: deps.version,
         capture,
         declared: declarePhoto(
-          capture,
           edits,
           photo,
           location === "precise" ? metadata.coordinates : null,

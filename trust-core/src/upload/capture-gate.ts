@@ -2,7 +2,7 @@
 // parsed manifest store. The app and web-signer share it so both give the same
 // answer. It never checks certificate chains; the verifier does.
 
-import { CAPTURE_ALLOWED_ACTIONS, extractCreatedDigitalSourceType, findDisallowedActions } from "../policies/actions.js";
+import { CAPTURE_ALLOWED_ACTIONS, findDisallowedActions } from "../policies/actions.js";
 import { findContentTamperCodes } from "../policies/binding.js";
 import { findGenerativeAiSource } from "../policies/generative-ai.js";
 import { isTimestampUpdateManifest, requireFreshCapture, resolveParentOfIngredient } from "../policies/structure.js";
@@ -35,8 +35,6 @@ export type CaptureGateResult =
       parentAssertionHasGps: boolean;
       /** The coordinates that metadata records, or null. */
       parentAssertionCoords: GpsCoordinates | null;
-      /** The capture's `c2pa.created` digitalSourceType, or null. */
-      parentDigitalSourceType: string | null;
     }
   | {
       ok: false;
@@ -185,6 +183,5 @@ export function evaluateCaptureForUpload(store: ManifestStoreShape): CaptureGate
     ),
     parentAssertionHasGps: parentAssertionsCarryGps(capture.assertions),
     parentAssertionCoords: extractAssertionCoordinates(capture.assertions),
-    parentDigitalSourceType: extractCreatedDigitalSourceType(capture),
   };
 }
