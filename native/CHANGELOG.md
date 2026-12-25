@@ -1,5 +1,13 @@
 # @realreel/photo-attest
 
+## 0.11.0
+
+### Minor Changes
+
+- [#153](https://github.com/wholeearthlabs/realreel-c2pa/pull/153) [`46e50ee`](https://github.com/wholeearthlabs/realreel-c2pa/commit/46e50eefe9c6132e68ec9daef6650a89356b5891) Thanks [@boojamya](https://github.com/boojamya)! - `signC2PAUpload()` also timestamps a capture that has no timestamp, in the upload's own `c2pa.time-stamp` assertion, so the upload stays trusted after the capture's certificate expires. It fails with `C2PA_SIGN_FAILED` rather than leave such a capture without one, so it needs a `tsaUrl` for them. A location redaction reaches the capture only past a manifest that trust-core's `isTimestampUpdateManifest` matches.
+
+- [#145](https://github.com/wholeearthlabs/realreel-c2pa/pull/145) [`9ad474c`](https://github.com/wholeearthlabs/realreel-c2pa/commit/9ad474ccda171083d9d7334f5da71a83463ccf86) Thanks [@boojamya](https://github.com/boojamya)! - c2pa-swift 0.1.0 and c2pa-android 0.1.2 (c2pa-rs 0.92). `signC2PAUpload()` and `signTimestampUpdateManifest()` take `trustAnchors`, the two lists of trust-core's `CLIENT_TRUST_ANCHORS`, in place of `trustAnchorsPem`. An offline capture stamped in time is accepted when it is uploaded after its certificate expires. Each timestamp is requested once, for up to 10 seconds. Hashing a large video on Android reads 16 MB at a time instead of 256 MB. Building for iOS needs Swift 6.3 or later.
+
 ## 0.10.0
 
 ### Minor Changes

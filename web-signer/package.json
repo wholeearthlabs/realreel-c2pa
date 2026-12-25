@@ -1,7 +1,7 @@
 {
   "name": "@realreel/web-signer",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Signs uploads made from the RealReel website. Runs the same capture gate and parent checks as the app and the verifier, applies the same edits as the app, and signs the Stage 2 manifest.",
   "type": "module",
   "engines": {
