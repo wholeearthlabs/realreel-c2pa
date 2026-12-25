@@ -1,5 +1,39 @@
 # @realreel/verifier
 
+## 0.16.0
+
+### Minor Changes
+
+- [#145](https://github.com/wholeearthlabs/realreel-c2pa/pull/145) [`9eb4a4b`](https://github.com/wholeearthlabs/realreel-c2pa/commit/9eb4a4b265e5399879cdc8310f23709d5a721f4c) Thanks [@boojamya](https://github.com/boojamya)! - `@contentauth/c2pa-node` 0.12.4 (c2pa-rs 0.92.4). Files get the same verdicts as on 0.9.10. The engine now checks a signer against the camera and RealReel roots alone, so a timestamp authority's root no longer vouches for one, and accepts an OCSP answer only from the CA that issued the certificate or a responder that CA issued. Binary values in the stored manifest JSON are written as `b64'…'`. `buildVerifierSettings` returns c2pa-node settings, to pass to a `Context`, instead of a JSON string. `withOcspTimeout` and the exported EKU list are gone: the engine limits each request to 10 seconds and accepts the same EKUs by default. The conformance harness needs c2patool 0.29.
+
+- [#145](https://github.com/wholeearthlabs/realreel-c2pa/pull/145) [`72478ed`](https://github.com/wholeearthlabs/realreel-c2pa/commit/72478edee03e1588752198ca9734c5733052f629) Thanks [@boojamya](https://github.com/boojamya)! - Requires version 2 claims, which every accepted camera and signer writes.
+
+- [#145](https://github.com/wholeearthlabs/realreel-c2pa/pull/145) [`746e391`](https://github.com/wholeearthlabs/realreel-c2pa/commit/746e391b5d0c0be1776adf7522d3841d6be528f3) Thanks [@boojamya](https://github.com/boojamya)! - New `./original` entry point: the checks `/verify` runs on an upload's capture, run on the capture file itself, so another service can refuse a capture before it is uploaded. The revoked-key lookup stays in `/verify`, which behaves as before.
+
+- [#145](https://github.com/wholeearthlabs/realreel-c2pa/pull/145) [`beeec60`](https://github.com/wholeearthlabs/realreel-c2pa/commit/beeec60ff40ac9086a665e89f691dac16413efcb) Thanks [@boojamya](https://github.com/boojamya)! - Accepts uploads signed by the web-signer, under a new `realreel_web` verification profile: every check of a device upload, with a single-use challenge issued to the posting user in place of the device attestation. `VerifierDatastore` gains `burnWebUpload`, which the Postgres adapter maps to `burn_web_upload_challenge(text, uuid)`.
+
+### Patch Changes
+
+- [#155](https://github.com/wholeearthlabs/realreel-c2pa/pull/155) [`4bdbc6e`](https://github.com/wholeearthlabs/realreel-c2pa/commit/4bdbc6e8cc803a78d3a788dd226e7ff1e6734bdb) Thanks [@boojamya](https://github.com/boojamya)! - Runs on Node 26, the current LTS, which is now the minimum version.
+
+- [#145](https://github.com/wholeearthlabs/realreel-c2pa/pull/145) [`72625ad`](https://github.com/wholeearthlabs/realreel-c2pa/commit/72625ada0562e1442984a0c0943ca7ec9436af9f) Thanks [@boojamya](https://github.com/boojamya)! - `findRecordedBindingViolation` also reads the hash check recorded on an upload's entry for a timestamp Update Manifest, and refuses a failure there (`PARENT_BINDING_FAILED`).
+
+- [#157](https://github.com/wholeearthlabs/realreel-c2pa/pull/157) [`6b617c7`](https://github.com/wholeearthlabs/realreel-c2pa/commit/6b617c7602ddbe4e1210c16eb778c6097cec55ec) Thanks [@boojamya](https://github.com/boojamya)! - Runtime dependency updates: `fastify` 5.12.10, a security release, with `fast-uri` 3.1.9 and 4.2.4, and the verifier's `google-auth-library` 11.4.1.
+
+- [#156](https://github.com/wholeearthlabs/realreel-c2pa/pull/156) [`0923b27`](https://github.com/wholeearthlabs/realreel-c2pa/commit/0923b27448bc4a18be21ff8b1750f213b8b090be) Thanks [@boojamya](https://github.com/boojamya)! - `@sentry/node` 11. Its new defaults that would change our events are off: it would skip a refusal equal to the one before it, add client IPs and request data, and group refusals by call site. Request query strings are no longer sent.
+
+- [#145](https://github.com/wholeearthlabs/realreel-c2pa/pull/145) [`1f8c9e6`](https://github.com/wholeearthlabs/realreel-c2pa/commit/1f8c9e6e609b82d99db149c12b060107fc83a679) Thanks [@boojamya](https://github.com/boojamya)! - Uploads can timestamp the capture they were made from. The verifier takes its definition of a timestamp Update Manifest from trust-core, so a parent that isn't one is refused as an edited capture (`SIGNATURE_INVALID`), whatever kept it from matching.
+
+- [#145](https://github.com/wholeearthlabs/realreel-c2pa/pull/145) [`096cb13`](https://github.com/wholeearthlabs/realreel-c2pa/commit/096cb130c57db44a3b684eebaca43ec68ed6f061) Thanks [@boojamya](https://github.com/boojamya)! - The revocation check on third-party captures tells a fetched OCSP answer from one the file carries by comparing the offline and online reads, instead of by a label that c2pa-rs 0.92 removes. A capture that carries its own answer, stapled or in a certificate-status assertion, is refused.
+
+- [#153](https://github.com/wholeearthlabs/realreel-c2pa/pull/153) [`0be9f4d`](https://github.com/wholeearthlabs/realreel-c2pa/commit/0be9f4ded9c218b5c1721ad19ef3097f71c995f7) Thanks [@boojamya](https://github.com/boojamya)! - The saved manifest records which manifests an upload or an Update Manifest timestamped. The timestamp tokens are still left out.
+
+- [#145](https://github.com/wholeearthlabs/realreel-c2pa/pull/145) [`7923a66`](https://github.com/wholeearthlabs/realreel-c2pa/commit/7923a660964ffce1c8a5c6a58332babff1af69dd) Thanks [@boojamya](https://github.com/boojamya)! - Sentry events name the uploader, storage path, ETag, file type, size and location level of a failed request.
+
+- [#145](https://github.com/wholeearthlabs/realreel-c2pa/pull/145) [`41a5142`](https://github.com/wholeearthlabs/realreel-c2pa/commit/41a51424b1e15cbb4c82ba2d412fb14803cf9a13) Thanks [@boojamya](https://github.com/boojamya)! - Trust roots for signers and for timestamps load as separate c2pa-rs anchors, which c2pa-rs 0.91.9 and later needs to trust any timestamp. Verdicts on the current engine don't change. The C2PA TSA Trust List gains Samsung's root.
+- Updated dependencies [[`72625ad`](https://github.com/wholeearthlabs/realreel-c2pa/commit/72625ada0562e1442984a0c0943ca7ec9436af9f), [`729a017`](https://github.com/wholeearthlabs/realreel-c2pa/commit/729a01757ff0b7b58919353f71dc9d5bef1042d4), [`1f8c9e6`](https://github.com/wholeearthlabs/realreel-c2pa/commit/1f8c9e6e609b82d99db149c12b060107fc83a679), [`41a5142`](https://github.com/wholeearthlabs/realreel-c2pa/commit/41a51424b1e15cbb4c82ba2d412fb14803cf9a13), [`ee6235c`](https://github.com/wholeearthlabs/realreel-c2pa/commit/ee6235cc5e893e06c2c80a010070b2014c5d744a)]:
+  - @realreel/c2pa-trust-core@0.12.0
+
 ## 0.15.0
 
 ### Minor Changes

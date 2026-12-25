@@ -1,5 +1,21 @@
 # @realreel/c2pa-trust-core
 
+## 0.12.0
+
+### Minor Changes
+
+- [#145](https://github.com/wholeearthlabs/realreel-c2pa/pull/145) [`729a017`](https://github.com/wholeearthlabs/realreel-c2pa/commit/729a01757ff0b7b58919353f71dc9d5bef1042d4) Thanks [@boojamya](https://github.com/boojamya)! - New `./upload` entry point with the code every uploader shares, so each one gates a capture and declares an upload the same way: `evaluateCaptureForUpload` (the preflight gate), the location selectors, `orientationAction`, `HUMAN_EDITS` (the `digitalSourceType` of a rotation, mirror or trim), the JPEG metadata inventory and diff, and the post-2016 EXIF tag table. The EXIF helpers take piexifjs's `TAGS` table as an argument, so the package stays dependency-free.
+
+- [#145](https://github.com/wholeearthlabs/realreel-c2pa/pull/145) [`1f8c9e6`](https://github.com/wholeearthlabs/realreel-c2pa/commit/1f8c9e6e609b82d99db149c12b060107fc83a679) Thanks [@boojamya](https://github.com/boojamya)! - `isTimestampUpdateManifest` matches only what the app adds to an offline capture: a `c2pa.time-stamp` assertion, no action but `c2pa.opened`, one `parentOf` ingredient, a phone's RealReel certificate and no `org.realreel.*` assertion. An upload that timestamps its capture no longer matches, so the preflight gate calls one that is uploaded again `EDITED`. `./upload` gains `isParentUnstamped`, for a signer to check that an upload doesn't leave its capture without a timestamp.
+
+- [#145](https://github.com/wholeearthlabs/realreel-c2pa/pull/145) [`41a5142`](https://github.com/wholeearthlabs/realreel-c2pa/commit/41a51424b1e15cbb4c82ba2d412fb14803cf9a13) Thanks [@boojamya](https://github.com/boojamya)! - `CLIENT_TRUST_ANCHORS` replaces `CLIENT_TRUST_ANCHORS_PEM`: the roots for signers (`signerAnchorsPem`) and for timestamps (`tsaAnchorsPem`), which c2pa-rs 0.92 checks apart. The timestamp roots gain DigiCert's and SSL.com's general ones, so the app records its own timestamps as trusted, and Samsung's, from the C2PA TSA Trust List of 2026-11-25.
+
+- [#145](https://github.com/wholeearthlabs/realreel-c2pa/pull/145) [`ee6235c`](https://github.com/wholeearthlabs/realreel-c2pa/commit/ee6235cc5e893e06c2c80a010070b2014c5d744a) Thanks [@boojamya](https://github.com/boojamya)! - New `realreel-web` trusted issuer for uploads signed by the web-signer (`CN=RealReel Web`), and `WEB_UPLOAD_LABEL`, the assertion that carries such an upload's challenge. The new `uploadOnly` flag keeps it out of `findTrustedIssuer`, so the client gate never accepts it as a capture. The `realreel` issuer now matches only the device common names, `RealReel iOS` and `RealReel Android`.
+
+### Patch Changes
+
+- [#145](https://github.com/wholeearthlabs/realreel-c2pa/pull/145) [`72625ad`](https://github.com/wholeearthlabs/realreel-c2pa/commit/72625ada0562e1442984a0c0943ca7ec9436af9f) Thanks [@boojamya](https://github.com/boojamya)! - `findRecordedBindingViolation` also reads the hash check recorded on an upload's entry for a timestamp Update Manifest, and refuses a failure there (`PARENT_BINDING_FAILED`).
+
 ## 0.11.0
 
 ### Minor Changes

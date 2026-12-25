@@ -1,7 +1,7 @@
 {
   "name": "@realreel/transcoder",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Makes the clip and cover frame of a video upload for the web-signer. FFmpeg runs here, away from the signing key.",
   "type": "module",
   "exports": {
