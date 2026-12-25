@@ -62,9 +62,10 @@ Then regenerate the native projects: `npx expo prebuild --clean`.
 
 Why each setting:
 
-- **iOS deployment target 16.0** — `c2pa-swift`'s floor.
+- **iOS deployment target 16.0** — `c2pa-swift`'s floor. It also needs an Xcode with
+  Swift 6.3 or later.
 - **Android `minSdkVersion` 28** — `c2pa-android`'s floor. Its AAR also needs
-  `compileSdk` 36 (Expo SDK 57's default).
+  `compileSdk` 36 or later, which Expo SDK 58's default meets.
 - **JitPack** — `c2pa-android` (`com.github.contentauth:c2pa-android`) is
   distributed there.
 - **Exclude `/META-INF/LICENSE.md`** — BouncyCastle 1.85+ ships one in each of
@@ -92,6 +93,13 @@ Pass `CLIENT_TRUST_ANCHORS` from `@realreel/c2pa-trust-core/trust-anchors` as
 validates the parent ingredient against those roots and records the outcome in the
 signed manifest. Trust failures are recorded, never thrown, and anchors that are
 missing or don't load are logged while the sign goes ahead without them.
+
+### Timestamps
+
+Pass `signC2PAUpload()` a `tsaUrl`, an RFC 3161 timestamp service. It stamps the
+upload, and also a capture that has no timestamp of its own, so the upload stays
+trusted after the capture's certificate expires. Without a `tsaUrl`, signing such a
+capture fails with `C2PA_SIGN_FAILED`.
 
 ### File paths
 

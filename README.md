@@ -8,8 +8,8 @@
 
 **Open-source C2PA signing and verification behind [RealReel](https://realreel.xyz).**
 
-RealReel is a photo-sharing app that accepts only unedited photos with verifiable
-[C2PA](https://c2pa.org/) capture provenance. The app is closed source. This repo
+RealReel is a photo and video sharing app that accepts only unedited captures with
+verifiable [C2PA](https://c2pa.org/) provenance. The app is closed source. This repo
 is the part anyone can read, audit and reuse: how a capture is signed on the
 device and verified on the server.
 
@@ -28,8 +28,8 @@ flowchart LR
   s2 --> verifier --> ok
 ```
 
-Every RealReel photo carries a **two-stage C2PA manifest**, signed by a per-user
-key that never leaves the device's secure hardware.
+Every RealReel photo and video carries a **two-stage C2PA manifest**. The phone apps
+sign both stages with a per-user key that never leaves the device's secure hardware.
 
 1. **Enroll** (once per device). Platform attestation (App Attest / Android Key
    Attestation) proves the key is hardware-bound, and the RealReel CA issues a
@@ -42,6 +42,10 @@ key that never leaves the device's secure hardware.
    enforces the action allowlist and checks the Stage 2 attestation before
    accepting the upload.
 
+A browser has no hardware-backed key, so for an upload from the website the
+[web-signer](./web-signer) signs Stage 2, after running the verifier's checks on the
+capture.
+
 Trust is keyed by **root certificate**, so a capture from another camera whose
 root is on the trust list can serve as Stage 1.
 [`TRUST_ARCHITECTURE.md`](./TRUST_ARCHITECTURE.md) covers the full model and its
@@ -53,11 +57,11 @@ with `c2patool`.
 
 | Path                          | What it is                                                                                     | Ships as                                                                                     |
 | ----------------------------- | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| [`trust-core/`](./trust-core) | Trust list, action policies, and C2PA manifest shapes — pure TypeScript, shared by app + verifier. | npm · [`@realreel/c2pa-trust-core`](https://www.npmjs.com/package/@realreel/c2pa-trust-core) |
+| [`trust-core/`](./trust-core) | Trust list, action policies, and C2PA manifest shapes — pure TypeScript, shared by the app, verifier and web-signer. | npm · [`@realreel/c2pa-trust-core`](https://www.npmjs.com/package/@realreel/c2pa-trust-core) |
 | [`native/`](./native)         | Hardware-backed capture signing: an Expo module (Swift / Kotlin) with a TypeScript bridge.      | npm · [`@realreel/photo-attest`](https://www.npmjs.com/package/@realreel/photo-attest)       |
 | [`verifier/`](./verifier)     | C2PA verification service: chain validation, revocation, attestation, TSA checks.               | Container (Node) · Cloud Run                                                                 |
-| [`web-signer/`](./web-signer) | Signs uploads made from the RealReel website, with the app's checks and edits.                  | Container (Node) · not deployed yet                                                          |
-| [`transcoder/`](./transcoder) | Trims, turns and encodes the web-signer's videos, and draws the watermark on shared copies, away from the signing key. | Container (Node) · not deployed yet                                                          |
+| [`web-signer/`](./web-signer) | Signs uploads made from the RealReel website, with the app's checks and edits.                  | Container (Node) · Cloud Run                                                                 |
+| [`transcoder/`](./transcoder) | Trims, turns and encodes the web-signer's videos, and draws the watermark on shared copies, away from the signing key. | Container (Node) · Cloud Run                                                                 |
 | [`ca/`](./ca)                 | Enrollment CA: the certificate issuer, plus the attestation-challenge and revocation functions. | Container (Deno) · Cloud Run; Supabase Edge Functions (Deno)                                 |
 | [`pki/`](./pki)               | Publishes the CA root and intermediate at `pki.realreel.xyz`.                                   | Cloudflare Worker                                                                            |
 | [`ocsp/`](./ocsp)             | RFC 6960 OCSP at `ocsp.realreel.xyz`, the single AIA host.                                      | Cloudflare Worker                                                                            |

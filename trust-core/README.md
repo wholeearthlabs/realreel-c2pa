@@ -19,14 +19,13 @@ already parsed. Chain validation, revocation and attestation checks are the
           └──────────────────────────────┘
                ▲                    ▲
      ┌─────────┴─────────┐ ┌────────┴──────────┐
-     │ RN client         │ │ Cloud Run verifier│
-     │ (preflight gate)  │ │ (full validation) │
+     │ RN client         │ │ Verifier and      │
+     │ (preflight gate)  │ │ web-signer        │
      └───────────────────┘ └───────────────────┘
 ```
 
-**Why it exists:** the client preflight and the server verifier must agree. When
-they drift, the preflight passes and the server rejects. One package keeps them in
-lockstep.
+**Why it exists:** the client preflight and the servers must agree. When they drift,
+the preflight passes and the server rejects. One package keeps them in lockstep.
 
 ## Install
 
@@ -48,7 +47,7 @@ import {
   type ManifestStoreShape,
 } from "@realreel/c2pa-trust-core";
 
-// A capture's manifest-store JSON from your C2PA reader (c2pa-node, c2pa-ios,
+// A capture's manifest-store JSON from your C2PA reader (c2pa-node, c2pa-swift,
 // c2pa-android), preflighted before upload: its active manifest is Stage 1.
 // (After upload signing, check Stage 2 against REALREEL_UPLOAD_ALLOWED_ACTIONS.)
 declare const store: ManifestStoreShape;
