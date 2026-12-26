@@ -221,7 +221,7 @@ export async function makeCopy(
   request: CopyRequest,
   label: Label,
   deps: SignerDeps,
-  config: Pick<Config, "assetStorageHostAllowlist" | "isProduction" | "maxPhotoBytes">,
+  config: Pick<Config, "assetStorageHostAllowlist" | "isProduction" | "maxPhotoBytes" | "outputBuckets">,
   { signal, onProgress }: Required<Caller>,
 ): Promise<Copy> {
   const postAt = parseStorageUrl(request.mediaUrl, "post", config);

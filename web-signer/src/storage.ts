@@ -13,13 +13,15 @@ const ORIGINALS = "/storage/v1/object/sign/web-originals/";
 const PATHS = {
   photo: new RegExp(`^${ORIGINALS}${object("jpg")}$`),
   video: new RegExp(`^${ORIGINALS}${object("mp4|mov")}$`),
-  output: new RegExp(`^/storage/v1/object/upload/sign/media/${object("jpg|mp4")}$`),
   // What a video job tells the browser: its result, and stills to trim by.
   report: new RegExp(`^/storage/v1/object/upload/sign/web-originals/${object("jpg|json")}$`),
   // A post's photo, video or video poster, and a profile picture, in the public bucket.
   post: new RegExp(`^/storage/v1/object/public/media/${object("jpg|mp4")}$`),
   avatar: new RegExp(`^/storage/v1/object/public/media/${object("jpg|jpeg|png|webp")}$`),
 };
+/** A signed upload, to a bucket the deployment names (OUTPUT_BUCKETS). */
+const outputPath = (buckets: ReadonlySet<string>) =>
+  new RegExp(`^/storage/v1/object/upload/sign/(?:${[...buckets].join("|")})/${object("jpg|mp4")}$`);
 
 export interface StorageObject {
   url: URL;
@@ -30,11 +32,12 @@ export interface StorageObject {
 /** Parse a storage URL, refusing any that isn't a storage object of this kind. */
 export function parseStorageUrl(
   raw: string,
-  kind: keyof typeof PATHS,
-  config: Pick<Config, "assetStorageHostAllowlist" | "isProduction">,
+  kind: keyof typeof PATHS | "output",
+  config: Pick<Config, "assetStorageHostAllowlist" | "isProduction" | "outputBuckets">,
 ): StorageObject {
   const url = URL.canParse(raw) ? new URL(raw) : null;
-  const path = url?.pathname.match(PATHS[kind])?.[1];
+  const pattern = kind === "output" ? outputPath(config.outputBuckets) : PATHS[kind];
+  const path = url?.pathname.match(pattern)?.[1];
   const allowed =
     url !== null &&
     (url.protocol === "https:" || (url.protocol === "http:" && !config.isProduction)) &&

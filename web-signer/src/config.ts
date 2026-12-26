@@ -29,6 +29,8 @@ export interface Config {
   videoQueue: VideoQueue | undefined;
   /** Hosts a storage URL may name (`URL.host`, port included). */
   assetStorageHostAllowlist: ReadonlySet<string>;
+  /** The storage buckets a signed upload may be written to. */
+  outputBuckets: ReadonlySet<string>;
   /** Largest photo and video originals the service downloads. */
   maxPhotoBytes: number;
   maxVideoBytes: number;
@@ -82,6 +84,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     .filter(Boolean);
   if (hosts.length === 0) throw new Error("ASSET_STORAGE_HOST_ALLOWLIST names no host");
 
+  const outputBuckets = (env.OUTPUT_BUCKETS || "media").split(",").map((b) => b.trim());
+  if (!outputBuckets.every((b) => /^[a-z0-9_-]+$/.test(b))) {
+    throw new Error("OUTPUT_BUCKETS must be bucket names, separated by commas");
+  }
+
   /** Exactly one of two settings. */
   const either = (a: string, b: string): [string | undefined, string | undefined] => {
     const values: [string | undefined, string | undefined] = [env[a]?.trim(), env[b]?.trim()];
@@ -124,6 +131,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
           }
         : undefined,
     assetStorageHostAllowlist: new Set(hosts),
+    outputBuckets: new Set(outputBuckets),
     maxPhotoBytes: whole("MAX_ORIGINAL_MIB", 50, 512) * MIB,
     // The C2PA engine refuses a file over 10 GB.
     maxVideoBytes: whole("MAX_VIDEO_MIB", 5 * 1024, 9 * 1024) * MIB,
