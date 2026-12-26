@@ -120,6 +120,13 @@ it("answers 503, not a refusal, when a camera vendor's revocation service is dow
   }
 });
 
+it("writes to each bucket the deployment names", async () => {
+  const outputBuckets = new Set(["media", "other"]);
+  const outputUrl = signBody().outputUrl.replace("/sign/media/", "/sign/other/");
+  const response = await post("/sign", signBody({ outputUrl }), buildServer({ ...config, outputBuckets }, deps));
+  expect(response.statusCode).toBe(200);
+});
+
 describe("refuses", () => {
   it("a caller without the secret", async () => {
     for (const secret of ["", "wrong-secret", `${SECRET}x`]) {
@@ -148,6 +155,8 @@ describe("refuses", () => {
     }
     const swapped = await post("/sign", signBody({ outputUrl: signBody().originalUrl }));
     expect(swapped.statusCode).toBe(400);
+    const outputUrl = signBody().outputUrl.replace("/sign/media/", "/sign/other/");
+    expect((await post("/sign", signBody({ outputUrl }))).statusCode).toBe(400);
     const production = buildServer({ ...config, isProduction: true }, deps);
     expect((await post("/sign", signBody(), production)).statusCode).toBe(400);
   });

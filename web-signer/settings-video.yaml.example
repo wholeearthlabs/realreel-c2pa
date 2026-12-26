@@ -29,6 +29,8 @@
   TMPDIR: /work
   NETWORK_REVOCATION: "true"
   ASSET_STORAGE_HOST_ALLOWLIST: <project-ref>.supabase.co
+  # Where signed uploads may be written, separated by commas.
+  OUTPUT_BUCKETS: media
   SIGNING_KMS_KEY: projects/<key-project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>/cryptoKeyVersions/1
   SIGNING_CA_URL: https://<ca-issuer>.run.app
   TRANSCODER_URL: https://<transcoder-video>.run.app
