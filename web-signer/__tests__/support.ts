@@ -40,6 +40,7 @@ export const testConfig: Config = {
   watermark: { secret: "test-watermark-secret", tokenKey: "test-token-key" },
   videoQueue: undefined,
   assetStorageHostAllowlist: new Set(),
+  outputBuckets: new Set(["media"]),
   maxPhotoBytes: 10 * 1024 * 1024,
   maxVideoBytes: 10 * 1024 * 1024,
   maxClipSeconds: 60,
