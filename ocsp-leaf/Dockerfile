@@ -2,7 +2,7 @@
 # shared modules from ../ocsp and ../ca/_shared and bakes in the trust-source
 # PEMs):
 #   docker build -f ocsp-leaf/Dockerfile -t realreel-ocsp-leaf .
-FROM denoland/deno:2.9.9
+FROM denoland/deno:2.9.10
 
 WORKDIR /app
 
