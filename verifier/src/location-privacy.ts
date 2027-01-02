@@ -24,6 +24,10 @@
 //     capture's signed metadata rather than its bytes, or an EXIF round-trip
 //     that dropped), and on a non-precise one layer 1 has already rejected it.
 //
+// Bytes that couldn't be checked (bytesHadGps null) are refused, unless
+// the signed assertion publishes the coordinates anyway. The code says to retry
+// because that means a newly signed upload: this one's challenge is used up.
+//
 // Layer (1) also closes the spine's blind spot once the level is known: a
 // correlated double-regression (both paths leak, reading as a consistent
 // "precise").
@@ -35,7 +39,8 @@ import type { LocationLevel } from "@realreel/c2pa-trust-core";
 /**
  * Throws VerifyError(LOCATION_PRIVACY_VIOLATION) on a declared-level violation
  * (a non-precise upload carrying GPS in bytes OR assertion) or a file leak
- * (bytes carrying GPS the assertion lacks).
+ * (bytes carrying GPS the assertion lacks), or VerifyError(VERIFIER_UNAVAILABLE)
+ * when the bytes couldn't be checked.
  *
  * Pure over (DerivedMetadata, declared) — no I/O, fully unit-testable.
  */
@@ -59,6 +64,13 @@ export function enforceLocationPrivacy(
       VerifyErrorCode.LOCATION_PRIVACY_VIOLATION,
       `a '${declared}' location upload carries GPS (${where}) — a non-precise ` +
         `upload must publish no coordinates`,
+    );
+  }
+
+  if (fileHasGps === null && !assertionHasGps) {
+    throw new VerifyError(
+      VerifyErrorCode.VERIFIER_UNAVAILABLE,
+      "the video couldn't be read to check it for a location",
     );
   }
 

@@ -58,9 +58,9 @@ export interface DerivedMetadata {
   /** The media.metadata_type column value (display keys off media.is_video). */
   metadataType: "exif" | "video";
   /** Did the FILE BYTES carry GPS (EXIF / container atom)? Presence only — the
-   *  value is never read (coords come from the assertion). Feeds the
-   *  location-privacy backstop. */
-  bytesHadGps: boolean;
+   *  value is never read (coords come from the assertion). Null when a video
+   *  couldn't be probed. Feeds the location-privacy backstop. */
+  bytesHadGps: boolean | null;
 }
 
 // A byte-probe field whose key matches this is dropped from `entries`: GPS is
@@ -365,34 +365,36 @@ async function deriveVideoMetadata(
 ): Promise<DerivedMetadata> {
   const entries: DerivedEntry[] = [];
   const tmpPath = join(tmpdir(), `rr-verify-${randomUUID()}.mp4`);
-  let probe: FfprobeJson = {};
+  let probe: FfprobeJson | null = null;
   try {
     await writeFile(tmpPath, assetBytes);
     const { stdout } = await execFileAsync(
       "ffprobe",
-      ["-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", tmpPath],
+      // One local file, read as the MP4 it must be: never a playlist or any
+      // other format that names more files or addresses to open.
+      [
+        ...["-v", "quiet", "-protocol_whitelist", "file", "-f", "mov"],
+        ...["-print_format", "json", "-show_format", "-show_streams", tmpPath],
+      ],
       // timeout: the asset is attacker-influenced (only hash-bound, not
       // moov-shape-constrained); a crafted MP4 that hangs ffprobe must not pin
-      // a worker. On timeout execFile rejects → the catch degrades to empty.
+      // a worker. On timeout execFile rejects → the catch leaves it unprobed.
       { maxBuffer: 8 * 1024 * 1024, timeout: 10_000, killSignal: "SIGKILL" },
     );
     probe = JSON.parse(stdout) as FfprobeJson;
   } catch {
-    // Non-probeable input or no ffprobe → empty technical tail; the manifest
-    // was already verified, so the row is still valid.
-    probe = {};
+    // Non-probeable input or no ffprobe → empty technical tail, and the
+    // location-privacy backstop is told the bytes weren't checked.
   } finally {
     await unlink(tmpPath).catch(() => {});
   }
 
-  // Privacy-backstop input (location-privacy.ts). On a probe failure (probe={})
-  // this is false — an unprobeable video can't be shown to leak.
-  const bytesHadGps = hasLocationTag(probe);
-
-  const streams = probe.streams ?? [];
+  const streams = probe?.streams ?? [];
   const video = streams.find((s) => s.codec_type === "video");
   const audio = streams.find((s) => s.codec_type === "audio");
-  const fmt = probe.format ?? {};
+  const fmt = probe?.format ?? {};
+  // ffprobe exits 0 on some cut-off files: without a video stream, nothing was read.
+  const bytesHadGps = probe && hasLocationTag(probe) ? true : video ? false : null;
 
   if (video) {
     // Resolution, rotation-corrected to display dimensions (a 90/270 rotation

@@ -106,6 +106,9 @@ export interface VerifyResult {
    *  UNIQUE(user_id, content_hash) index rejects a re-post to the same profile.
    *  See verifyRealReel / @realreel/c2pa-trust-core buildContentIdentity. */
   contentHash: string;
+  /** A video's cover: the JPEG the signer embedded as the claim thumbnail, so
+   *  the signature covers it. Null for a photo, or a video signed without one. */
+  cover: Buffer | null;
 }
 
 type Anchors = Pick<TrustConfig, "signerAnchorsPem" | "tsaAnchorsPem">;
@@ -351,7 +354,20 @@ export async function verify(args: VerifyArgs): Promise<VerifyResult> {
   // violation (non-precise upload carrying GPS) or a file-byte GPS leak.
   enforceLocationPrivacy(derived, declaredLocation);
 
-  return { sanitizedManifest: sanitized, derived, contentHash };
+  const cover = normalizedMime.startsWith("video/") ? await readCover(reader) : null;
+
+  return { sanitizedManifest: sanitized, derived, contentHash, cover };
+}
+
+// Above any cover a signer makes: one frame of the upload, as a JPEG.
+const MAX_COVER_BYTES = 5 * 1024 * 1024;
+
+async function readCover(reader: Reader): Promise<Buffer | null> {
+  const identifier = reader.getActive()?.thumbnail?.identifier;
+  if (!identifier) return null;
+  const { buffer } = await reader.resourceToAsset(identifier, { buffer: null });
+  if (!buffer || buffer.length > MAX_COVER_BYTES || sniffContainer(buffer) !== "jpeg") return null;
+  return buffer;
 }
 
 // Resolve the active manifest's signature_info.issuer via the shared
