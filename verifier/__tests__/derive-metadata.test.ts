@@ -106,6 +106,13 @@ describe("bytesHadGps — the location-privacy byte probe", () => {
     expect(d.bytesHadGps).toBe(false);
   });
 
+  it("null for a video that can't be probed", async () => {
+    const broken = Buffer.concat([videoGpsBytes.subarray(0, 32), Buffer.alloc(64, 0xff)]);
+    const d = await deriveMetadata({ assetBytes: broken, mimeType: "video/mp4", active: undefined });
+    expect(d.bytesHadGps).toBeNull();
+    expect(d.metadataType).toBe("video");
+  });
+
   it("does not surface the probed coordinate as a display entry or signed coord", async () => {
     // Presence-only: the JPEG's coords must NOT leak into entries or lat/lon.
     const d = await deriveMetadata({ assetBytes: photoGpsBytes, mimeType: "image/jpeg", active: undefined });

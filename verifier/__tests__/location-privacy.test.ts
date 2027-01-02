@@ -64,6 +64,22 @@ describe("enforceLocationPrivacy — precise: bytes-vs-assertion spine (arg-inde
   });
 });
 
+describe("enforceLocationPrivacy — bytes that couldn't be checked", () => {
+  for (const declared of ["none", "general", "precise"] as const) {
+    it(`asks for a retry on '${declared}' when no coordinates are signed`, () => {
+      expect(() => enforceLocationPrivacy(make({ bytesHadGps: null }), declared)).toThrow(
+        expect.objectContaining({ code: VerifyErrorCode.VERIFIER_UNAVAILABLE }),
+      );
+    });
+  }
+
+  it("passes when the person shared the coordinates", () => {
+    expect(() =>
+      enforceLocationPrivacy(make({ ...ASSERTION_ONLY, bytesHadGps: null }), "precise"),
+    ).not.toThrow();
+  });
+});
+
 describe("enforceLocationPrivacy — non-precise declared level forbids GPS in either artifact", () => {
   // "none" and "general" both mean "publish no coordinates" — general shares
   // only a coarse label, signed separately, never lat/lon. Identical here.
