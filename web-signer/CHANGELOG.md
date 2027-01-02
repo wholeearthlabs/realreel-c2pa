@@ -1,5 +1,16 @@
 # @realreel/web-signer
 
+## 0.2.0
+
+### Minor Changes
+
+- [#170](https://github.com/wholeearthlabs/realreel-c2pa/pull/170) [`808a5bf`](https://github.com/wholeearthlabs/realreel-c2pa/commit/808a5bf10695ab91371e7805b6f5374b0a69908c) Thanks [@boojamya](https://github.com/boojamya)! - `OUTPUT_BUCKETS` names the storage buckets a signed upload may be written to, separated by commas. The default is `media`, as before.
+
+### Patch Changes
+
+- Updated dependencies [[`23c1123`](https://github.com/wholeearthlabs/realreel-c2pa/commit/23c11239c6a8639aefd2c570c13cea33d53b9677)]:
+  - @realreel/verifier@0.17.0
+
 ## 0.1.0
 
 ### Minor Changes
