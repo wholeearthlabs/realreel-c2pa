@@ -106,9 +106,11 @@ describe("bytesHadGps — the location-privacy byte probe", () => {
     expect(d.bytesHadGps).toBe(false);
   });
 
-  it("null for a video that can't be probed", async () => {
-    const broken = Buffer.concat([videoGpsBytes.subarray(0, 32), Buffer.alloc(64, 0xff)]);
-    const d = await deriveMetadata({ assetBytes: broken, mimeType: "video/mp4", active: undefined });
+  it.each([
+    ["ffprobe refuses", Buffer.concat([videoGpsBytes.subarray(0, 32), Buffer.alloc(64, 0xff)])],
+    ["ffprobe accepts but finds no stream in", videoGpsBytes.subarray(0, 100)],
+  ])("null for a video %s", async (_, assetBytes) => {
+    const d = await deriveMetadata({ assetBytes, mimeType: "video/mp4", active: undefined });
     expect(d.bytesHadGps).toBeNull();
     expect(d.metadataType).toBe("video");
   });

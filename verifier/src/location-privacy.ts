@@ -24,8 +24,9 @@
 //     capture's signed metadata rather than its bytes, or an EXIF round-trip
 //     that dropped), and on a non-precise one layer 1 has already rejected it.
 //
-// Bytes that couldn't be checked (bytesHadGps null) are refused as retryable,
-// unless the signed assertion publishes the coordinates anyway.
+// Bytes that couldn't be checked (bytesHadGps null) are refused, unless
+// the signed assertion publishes the coordinates anyway. The code says to retry
+// because that means a newly signed upload: this one's challenge is used up.
 //
 // Layer (1) also closes the spine's blind spot once the level is known: a
 // correlated double-regression (both paths leak, reading as a consistent

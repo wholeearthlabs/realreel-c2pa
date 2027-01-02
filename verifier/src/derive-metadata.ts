@@ -389,12 +389,12 @@ async function deriveVideoMetadata(
     await unlink(tmpPath).catch(() => {});
   }
 
-  const bytesHadGps = probe && hasLocationTag(probe);
-
   const streams = probe?.streams ?? [];
   const video = streams.find((s) => s.codec_type === "video");
   const audio = streams.find((s) => s.codec_type === "audio");
   const fmt = probe?.format ?? {};
+  // ffprobe exits 0 on some cut-off files: without a video stream, nothing was read.
+  const bytesHadGps = probe && hasLocationTag(probe) ? true : video ? false : null;
 
   if (video) {
     // Resolution, rotation-corrected to display dimensions (a 90/270 rotation
