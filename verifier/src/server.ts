@@ -17,7 +17,8 @@
 //     - Confirm content-length matches expectedContentLength and stays
 //       under the configured max asset size.
 //     - Call verify({ assetBytes, ... }). Throws VerifyError on rejection.
-//     - On success: respond 200 + { verdict: 'ok', sanitizedManifest }.
+//     - On success: respond 200 + { verdict: 'ok', sanitizedManifest, derived,
+//       contentHash, cover }.
 //   errorHandler:
 //     - VerifyError → 422 + { verdict: 'reject', errorCode, detail? }.
 //     - Anything else → 500 + Sentry.captureException + { errorCode: 'VERIFIER_UNAVAILABLE' }.
@@ -53,6 +54,8 @@ import {
 import { VerifyError, VerifyErrorCode } from "./errors.js";
 
 const SIGNED_URL_FETCH_TIMEOUT_MS = 15_000;
+/** For the body, once the headers are in. */
+const SIGNED_URL_BODY_TIMEOUT_MS = 60_000;
 
 interface VerifyRequestBody {
   signedUrl: string;
@@ -283,7 +286,7 @@ function registerRoutes(
     // underlying object was overwritten between the edge function's HEAD
     // and our GET.
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), SIGNED_URL_FETCH_TIMEOUT_MS);
+    let timeoutId = setTimeout(() => controller.abort(), SIGNED_URL_FETCH_TIMEOUT_MS);
     let response: Response;
     try {
       response = await fetch(signedUrl, {
@@ -338,7 +341,20 @@ function registerRoutes(
       });
       return;
     }
-    const assetBytes = Buffer.from(await response.arrayBuffer());
+    timeoutId = setTimeout(() => controller.abort(), SIGNED_URL_BODY_TIMEOUT_MS);
+    let assetBytes: Buffer;
+    try {
+      assetBytes = Buffer.from(await response.arrayBuffer());
+    } catch (e) {
+      Sentry.captureException(e, { tags: { stage: "storage_fetch_body" } });
+      reply.status(502).send({
+        verdict: "reject",
+        errorCode: VerifyErrorCode.STORAGE_FETCH_FAILED,
+      });
+      return;
+    } finally {
+      clearTimeout(timeoutId);
+    }
     if (assetBytes.byteLength !== contentLength) {
       reply.status(422).send({
         verdict: "reject",
@@ -369,6 +385,9 @@ function registerRoutes(
       // writes it to media.content_hash; UNIQUE(user_id, content_hash) rejects
       // a re-post of the same capture to the same profile.
       contentHash: result.contentHash,
+      // A video's cover JPEG, or null (see VerifyResult.cover). The edge function
+      // stores it as the post's cover.
+      cover: result.cover?.toString("base64") ?? null,
     });
   });
 

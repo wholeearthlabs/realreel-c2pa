@@ -75,7 +75,8 @@ it("signs a video the verifier accepts, with its location removed", async () => 
   const signed = await signVideo(request(), deps, noDeadline);
   // Already small enough, so it isn't scaled.
   expect(signed).toMatchObject({ width: 360, height: 640, locationLabel: null });
-  await verifyUpload(signed.mp4, "none", deps, "video/mp4");
+  const { cover } = await verifyUpload(signed.mp4, "none", deps, "video/mp4");
+  expect(cover!.equals(signed.cover)).toBe(true);
 
   const { store, upload } = await readUpload(signed.mp4);
   const parent = upload.ingredients![0]!.active_manifest!;
@@ -192,4 +193,14 @@ it("refuses what it can't sign faithfully", async () => {
   await expect(
     signVideo(request(), { ...deps, maxClipSeconds: 2 }, noDeadline),
   ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+});
+
+it("has the verifier refuse a video whose cover was swapped", async () => {
+  const { mp4, cover } = await signVideo(request(), deps, noDeadline);
+  const swapped = Buffer.from(mp4);
+  const at = swapped.indexOf(cover) + cover.length - 100;
+  swapped[at]! ^= 1;
+  await expect(verifyUpload(swapped, "none", deps, "video/mp4")).rejects.toMatchObject({
+    code: expect.any(String),
+  });
 });

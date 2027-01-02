@@ -370,7 +370,12 @@ async function deriveVideoMetadata(
     await writeFile(tmpPath, assetBytes);
     const { stdout } = await execFileAsync(
       "ffprobe",
-      ["-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", tmpPath],
+      // One local file, read as the MP4 it must be: never a playlist or any
+      // other format that names more files or addresses to open.
+      [
+        ...["-v", "quiet", "-protocol_whitelist", "file", "-f", "mov"],
+        ...["-print_format", "json", "-show_format", "-show_streams", tmpPath],
+      ],
       // timeout: the asset is attacker-influenced (only hash-bound, not
       // moov-shape-constrained); a crafted MP4 that hangs ffprobe must not pin
       // a worker. On timeout execFile rejects → the catch degrades to empty.
