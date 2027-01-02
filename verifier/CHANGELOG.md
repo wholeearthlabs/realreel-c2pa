@@ -1,5 +1,11 @@
 # @realreel/verifier
 
+## 0.17.0
+
+### Minor Changes
+
+- [#175](https://github.com/wholeearthlabs/realreel-c2pa/pull/175) [`23c1123`](https://github.com/wholeearthlabs/realreel-c2pa/commit/23c11239c6a8639aefd2c570c13cea33d53b9677) Thanks [@boojamya](https://github.com/boojamya)! - `/verify` returns a video's `cover`: the JPEG its signed manifest carries as the claim thumbnail, as base64, or null. The video probe reads only the one local file, as MP4, and the download keeps a time limit until its last byte. A video that can't be read to check it for a location is refused as retryable (`VERIFIER_UNAVAILABLE`), unless its manifest shares the coordinates.
+
 ## 0.16.0
 
 ### Minor Changes
